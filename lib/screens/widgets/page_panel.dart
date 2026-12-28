@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/image_not_found.dart';
 import 'package:mythopolis/models/page_model.dart';
 
 
@@ -18,6 +19,9 @@ import 'package:mythopolis/models/page_model.dart';
 /// - clic droit    → menu Dupliquer / Supprimer
 /// - icône ≡       → cliquer-glisser pour changer l'ordre
 /// - bouton du bas → ajouter une page
+///
+/// [readOnly] (fiche en lecture) : seulement la navigation, sans bouton
+/// d'ajout, sans clic droit ni poignées.
 class PagePanel extends StatelessWidget {
   final List<PageModel> pages;
   final int currentIndex;
@@ -26,8 +30,12 @@ class PagePanel extends StatelessWidget {
   final int canvasWidth;
   final int canvasHeight;
 
+  final bool readOnly;
+
   final ValueChanged<int> onSelect;
-  final VoidCallback onAdd;
+  /// null : bouton « Ajouter une page » désactivé (ex. fiche dont la
+  /// template a été supprimée).
+  final VoidCallback? onAdd;
   final ValueChanged<int> onDuplicate;
   final ValueChanged<int> onDelete;
 
@@ -40,6 +48,7 @@ class PagePanel extends StatelessWidget {
     required this.currentIndex,
     required this.canvasWidth,
     required this.canvasHeight,
+    this.readOnly = false,
     required this.onSelect,
     required this.onAdd,
     required this.onDuplicate,
@@ -80,19 +89,21 @@ class PagePanel extends StatelessWidget {
               ),
             ),
 
-            // Bouton global, toujours visible sous la liste
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  icon: const Icon(Icons.add),
-                  label: const Text('Ajouter une page'),
-                  onPressed: onAdd,
+            // Bouton global, toujours visible sous la liste (pas en lecture)
+            if (!readOnly) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('Ajouter une page'),
+                    onPressed: onAdd,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -114,7 +125,8 @@ class PagePanel extends StatelessWidget {
       // La key est OBLIGATOIRE pour ReorderableListView : elle lui permet
       // de suivre chaque élément pendant le déplacement. L'ID est stable.
       key: ValueKey(page.id),
-      onSecondaryTapUp: (details) => _showContextMenu(context, index, details),
+      onSecondaryTapUp:
+          readOnly ? null : (details) => _showContextMenu(context, index, details),
       child: InkWell(
         onTap: () => onSelect(index),
         child: Padding(
@@ -149,16 +161,17 @@ class PagePanel extends StatelessWidget {
               const SizedBox(width: 4),
 
               // Poignée : cliquer-glisser dessus déplace la page
-              ReorderableDragStartListener(
-                index: index,
-                child: const MouseRegion(
-                  cursor: SystemMouseCursors.grab,
-                  child: Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.drag_handle),
+              if (!readOnly)
+                ReorderableDragStartListener(
+                  index: index,
+                  child: const MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(Icons.drag_handle),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -181,8 +194,8 @@ class PagePanel extends StatelessWidget {
               // Décode l'image en petit : inutile de charger 1240×1754
               // pixels en mémoire pour l'afficher sur ~120.
               cacheWidth: 240,
-              errorBuilder: (context, error, stack) =>
-                  const ColoredBox(color: Colors.white),
+              // Fond introuvable : image « introuvable »
+              errorBuilder: imageNotFoundBuilder,
             ),
     );
   }

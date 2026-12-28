@@ -1,6 +1,7 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/rating_zone.dart';
 import 'package:mythopolis/utils/rating_geometry.dart';
 import 'package:mythopolis/utils/rating_images.dart';
@@ -8,6 +9,68 @@ import 'package:mythopolis/utils/rating_images.dart';
 
 //////////////////////////////////////////////////////
 //              WIDGET RÉUTILISABLE                 //
+//////////////////////////////////////////////////////
+
+//////////////////////////////////////////////////////
+//                UNE ICÔNE DE JAUGE                //
+//////////////////////////////////////////////////////
+
+/// Une icône de jauge, pleine ou vide.
+/// - jauge classique : l'image telle quelle ;
+/// - jauge À COLORIER : images en nuances de gris, coloriées par
+///   MULTIPLICATION (BlendMode.modulate) : le blanc devient exactement la
+///   couleur choisie, les gris des nuances plus foncées, le noir reste
+///   noir, la transparence est gardée.
+///   Pleine = fond colorié + contour colorié par-dessus ; vide = image
+///   vide coloriée.
+class RatingIcon extends StatelessWidget {
+  final RatingImages images;
+  final bool filled;
+  final Color fillColor;
+  final Color outlineColor;
+  final Color emptyColor;
+  final BoxFit fit;
+
+  const RatingIcon({
+    super.key,
+    required this.images,
+    required this.filled,
+    required this.fillColor,
+    required this.outlineColor,
+    required this.emptyColor,
+    this.fit = BoxFit.fill,
+  });
+
+  /// Une image, coloriée par [color] si non null.
+  Widget _image(Uint8List bytes, [Color? color]) => Image.memory(
+        bytes,
+        fit: fit,
+        gaplessPlayback: true, // pas de clignotement
+        color: color,
+        colorBlendMode: color == null ? null : BlendMode.modulate,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final Uint8List? outline = images.outline;
+
+    // Jauge classique : rien à colorier
+    if (outline == null) return _image(filled ? images.full : images.empty);
+
+    if (!filled) return _image(images.empty, emptyColor);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _image(images.full, fillColor),   // le fond
+        _image(outline, outlineColor),    // le contour, par-dessus
+      ],
+    );
+  }
+}
+
+
+//////////////////////////////////////////////////////
+//                 JAUGE SUR LA PAGE                //
 //////////////////////////////////////////////////////
 
 /// Une jauge posée sur la page d'une template.
@@ -22,7 +85,7 @@ import 'package:mythopolis/utils/rating_images.dart';
 ///                   (jamais plus petit que ce que demandent les icônes)
 /// - double-clic   → mode "taille des icônes" : la 1re icône a 4 poignées
 ///                   de coin ; sa nouvelle taille s'applique à toutes
-/// - clic droit    → menu Options… / Supprimer
+/// - clic droit    → menu commun des zones (Options…, ordre, Supprimer)
 ///
 /// Dans l'éditeur, toutes les icônes sont visibles : les [currentValue]
 /// premières pleines, les autres vides (l'option "vides visibles en
@@ -39,15 +102,25 @@ class RatingZoneWidget extends StatefulWidget {
   final bool isSelected;
   /// Mode "taille des icônes" (après un double-clic).
   final bool isEditing;
+  /// false : rendu final (lecture de fiche), sans cadre.
+  final bool decorated;
+  /// true (template) : on déplace, redimensionne, règle la jauge.
+  /// false (fiche) : la jauge est fixe.
+  final bool canEditLayout;
+  /// Fiche en édition : nouvelle valeur choisie (clic sur une icône, 0 au
+  /// double-clic). null : valeur non modifiable (template, lecture).
+  final ValueChanged<int>? onValueChanged;
 
   final VoidCallback onSelect;
   final VoidCallback onStartIconResize;
   /// Fin d'un déplacement / redimensionnement du cadre (fractions de la page).
   final ValueChanged<Rect> onRectChanged;
-  /// Fin d'un redimensionnement d'icône : largeur en fraction de la page.
-  final ValueChanged<double> onIconSizeChanged;
-  final VoidCallback onOpenOptions;
-  final VoidCallback onDelete;
+  /// Fin d'un redimensionnement d'icône : largeur d'une icône et cadre
+  /// (il a pu grandir en hauteur), en fractions de la page.
+  final ValueChanged<({double iconSize, Rect frame})> onIconSizeChanged;
+  /// Clic droit : position de la souris (écran). Le menu (Options…,
+  /// ordre, Supprimer) est affiché par PageCanvas.
+  final ValueChanged<Offset> onContextMenu;
 
   const RatingZoneWidget({
     super.key,
@@ -56,12 +129,14 @@ class RatingZoneWidget extends StatefulWidget {
     required this.uiScale,
     required this.isSelected,
     required this.isEditing,
+    this.decorated = true,
+    this.canEditLayout = true,
+    this.onValueChanged,
     required this.onSelect,
     required this.onStartIconResize,
     required this.onRectChanged,
     required this.onIconSizeChanged,
-    required this.onOpenOptions,
-    required this.onDelete,
+    required this.onContextMenu,
   });
 
   @override
@@ -180,8 +255,12 @@ class _RatingZoneWidgetState extends State<RatingZoneWidget> {
   }
 
   /// Redimensionne les ICÔNES depuis un coin (ax, ay) de la 1re icône, en
-  /// gardant leurs proportions. Jamais plus grandes que ce que permet le
-  /// cadre (pas de superposition), jamais minuscules.
+  /// gardant leurs proportions. Jamais minuscules, et jamais plus grandes
+  /// que ce que permet la LARGEUR du cadre : la limite est atteinte quand
+  /// les icônes se touchent (pas de superposition).
+  /// La HAUTEUR du cadre, elle, s'agrandit si les icônes en ont besoin
+  /// (sans sortir de la page), puis revient à sa hauteur d'origine si on
+  /// réduit les icônes dans le même geste.
   void _resizeIcon(int ax, int ay, Offset delta) {
     final Size icon = _iconSize;
     // Moyenne de ce que demandent les mouvements horizontal et vertical
@@ -189,16 +268,36 @@ class _RatingZoneWidgetState extends State<RatingZoneWidget> {
     final double widthFromY = (icon.height + ay * delta.dy) * _ratio;
     final double wanted = (widthFromX + widthFromY) / 2;
 
+    // Cadre de départ (enregistré) : sa largeur est la vraie limite ; en
+    // hauteur, il peut descendre jusqu'au bas de la page
+    final Rect saved = _savedRect;
     final double maxWidth = RatingGeometry.maxIconWidth(
       layout: widget.zone.layout,
       count: widget.zone.maxValue,
       rowCount: widget.zone.rowCount,
-      frame: _rect.size,
+      frame: Size(saved.width, widget.canvasSize.height - saved.top),
       iconAspectRatio: _ratio,
     );
     final double minWidth = math.min(12 * widget.uiScale, maxWidth);
+    final double newWidth = _clamp(wanted, minWidth, maxWidth);
 
-    setState(() => _gestureIconWidth = _clamp(wanted, minWidth, maxWidth));
+    // Hauteur de cadre nécessaire pour ces icônes (jamais moins que la
+    // hauteur enregistrée)
+    final double neededHeight = RatingGeometry.minFrameSize(
+      layout: widget.zone.layout,
+      count: widget.zone.maxValue,
+      rowCount: widget.zone.rowCount,
+      icon: Size(newWidth, newWidth / _ratio),
+    ).height;
+    final double height = math.max(saved.height, neededHeight);
+
+    setState(() {
+      _gestureIconWidth = newWidth;
+      // Cadre modifié seulement s'il a dû grandir
+      _gestureRect = height > saved.height
+          ? Rect.fromLTWH(saved.left, saved.top, saved.width, height)
+          : null;
+    });
   }
 
   /// Fin d'un geste sur le cadre : position en fractions de la page.
@@ -211,28 +310,27 @@ class _RatingZoneWidgetState extends State<RatingZoneWidget> {
     ));
   }
 
-  /// Fin d'un geste sur une icône : largeur en fraction de la page.
+  /// Fin d'un geste sur une icône : largeur de l'icône et cadre (agrandi
+  /// en hauteur si besoin), en fractions de la page, enregistrés ENSEMBLE.
   void _commitIcon() {
     final double? width = _gestureIconWidth;
     if (width == null) return;
-    widget.onIconSizeChanged(width / widget.canvasSize.width);
+    final Rect r = _rect;
+    final Size c = widget.canvasSize;
+    widget.onIconSizeChanged((
+      iconSize: width / c.width,
+      frame: Rect.fromLTWH(
+        r.left / c.width, r.top / c.height, r.width / c.width, r.height / c.height,
+      ),
+    ));
   }
 
-  /// Menu du clic droit, ouvert à la position de la souris.
+  /// Clic droit : sélectionne la jauge, puis demande le menu commun.
   void _showContextMenu(TapUpDetails details) {
-    widget.onSelect();
-    final Offset p = details.globalPosition;
-    showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(p.dx, p.dy, p.dx, p.dy),
-      items: const [
-        PopupMenuItem(value: 'options', child: Text('Options…')),
-        PopupMenuItem(value: 'delete', child: Text('Supprimer')),
-      ],
-    ).then((value) {
-      if (value == 'options') widget.onOpenOptions();
-      if (value == 'delete') widget.onDelete();
-    });
+    // Template : la jauge est sélectionnée. Fiche : pas de sélection, le
+    // clic droit ouvre seulement « Icônes visibles ».
+    if (widget.canEditLayout) widget.onSelect();
+    widget.onContextMenu(details.globalPosition);
   }
 
 
@@ -262,35 +360,66 @@ class _RatingZoneWidgetState extends State<RatingZoneWidget> {
     // cheval sur les bords, reçoivent les clics (voir TextZoneWidget).
     return Positioned.fromRect(
       rect: frame.inflate(h),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: Padding(
-              padding: EdgeInsets.all(h),
-              child: _buildBody(centers, icon),
+      // Lecture de fiche : la jauge ne réagit pas
+      child: IgnorePointer(
+        ignoring: !widget.canEditLayout && !_canEditValue,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Padding(
+                padding: EdgeInsets.all(h),
+                child: _buildBody(centers, icon),
+              ),
             ),
-          ),
-          // Poignées du cadre (sélection simple)
-          if (widget.isSelected && !widget.isEditing) ..._buildFrameHandles(),
-          // Poignées de la 1re icône (mode taille des icônes). Décalées de
-          // h : le repère du Stack commence h avant le cadre.
-          if (widget.isEditing) ..._buildIconHandles(firstIcon.shift(Offset(h, h))),
-        ],
+            // Poignées : TEMPLATE uniquement (dans une fiche, la jauge ne se
+            // déplace ni ne se déforme)
+            // - du cadre (sélection simple)
+            if (widget.canEditLayout && widget.isSelected && !widget.isEditing)
+              ..._buildFrameHandles(),
+            // - de la 1re icône (mode taille des icônes). Décalées de h :
+            //   le repère du Stack commence h avant le cadre.
+            if (widget.canEditLayout && widget.isEditing)
+              ..._buildIconHandles(firstIcon.shift(Offset(h, h))),
+          ],
+        ),
       ),
     );
   }
 
-  /// Le cadre et les icônes. Capte clic, double-clic, clic droit, glisser.
+  /// Fiche en édition : on règle la valeur (clic sur une icône).
+  bool get _canEditValue => widget.onValueChanged != null;
+
+  /// Valeur affichée : jamais plus que le nombre d'icônes visibles.
+  int get _value => math.min(widget.zone.currentValue, widget.zone.visibleIcons);
+
+  /// L'icône [index] est-elle affichée ?
+  /// - au-delà du nombre d'icônes visibles (fiche) : non ;
+  /// - en lecture, icône vide et option "vides invisibles" : non.
+  bool _isIconShown(int index) {
+    if (index >= widget.zone.visibleIcons) return false;
+    final bool isReading = !widget.decorated;
+    if (isReading && !widget.zone.showEmpty && index >= _value) return false;
+    return true;
+  }
+
+  /// Le cadre et les icônes.
+  /// - template : clic, double-clic, clic droit, glisser (mise en page) ;
+  /// - fiche en édition : clic sur une icône = valeur, double-clic = 0,
+  ///   clic droit = nombre d'icônes visibles.
   Widget _buildBody(List<Offset> centers, Size icon) {
+    if (!widget.canEditLayout) return _buildSheetBody(centers, icon);
+
     final ColorScheme colors = Theme.of(context).colorScheme;
     final double px = widget.uiScale; // 1 pixel d'écran
-    final RatingImages? images = _images;
 
-    final Border border = widget.isEditing
-        ? Border.all(color: colors.tertiary, width: 2 * px)
-        : widget.isSelected
-            ? Border.all(color: colors.primary, width: 2 * px)
-            : Border.all(color: Colors.grey.withValues(alpha: 0.6), width: px);
+    // Sans décorations (lecture de fiche) : pas de cadre
+    final Border? border = !widget.decorated
+        ? null
+        : widget.isEditing
+            ? Border.all(color: colors.tertiary, width: 2 * px)
+            : widget.isSelected
+                ? Border.all(color: colors.primary, width: 2 * px)
+                : Border.all(color: Colors.grey.withValues(alpha: 0.6), width: px);
 
     return GestureDetector(
       onTap: widget.onSelect,
@@ -309,27 +438,67 @@ class _RatingZoneWidgetState extends State<RatingZoneWidget> {
             border: border,
             color: widget.isSelected ? colors.primary.withValues(alpha: 0.06) : null,
           ),
-          child: images == null
-              ? const SizedBox.expand()
-              : Stack(
-                  children: [
-                    for (int i = 0; i < centers.length; i++)
-                      Positioned(
-                        left: centers[i].dx - icon.width / 2,
-                        top: centers[i].dy - icon.height / 2,
-                        width: icon.width,
-                        height: icon.height,
-                        child: Image.memory(
-                          // Les [currentValue] premières sont pleines
-                          i < widget.zone.currentValue ? images.full : images.empty,
-                          fit: BoxFit.fill,
-                          gaplessPlayback: true, // pas de clignotement
-                        ),
-                      ),
-                  ],
-                ),
+          child: _buildIcons(centers, icon),
         ),
       ),
+    );
+  }
+
+  /// Dans une fiche : pas de mise en page. En édition, double-clic
+  /// n'importe où = valeur 0, clic droit = nombre d'icônes visibles ;
+  /// le clic sur une icône est géré par l'icône elle-même.
+  Widget _buildSheetBody(List<Offset> centers, Size icon) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final double px = widget.uiScale;
+
+    return GestureDetector(
+      // opaque : le double-clic marche aussi entre les icônes
+      behavior: HitTestBehavior.opaque,
+      onDoubleTap: _canEditValue ? () => widget.onValueChanged!(0) : null,
+      onSecondaryTapUp: _canEditValue ? _showContextMenu : null,
+      child: Container(
+        // Cadre discret en édition, rien en lecture
+        decoration: widget.decorated
+            ? BoxDecoration(
+                border: Border.all(color: colors.outlineVariant, width: px),
+              )
+            : null,
+        child: _buildIcons(centers, icon),
+      ),
+    );
+  }
+
+  /// Les icônes : les [_value] premières pleines, les suivantes vides.
+  /// En fiche en édition, cliquer sur l'icône n°i met la valeur à i
+  /// (le léger délai vient du double-clic, qu'il faut d'abord écarter).
+  Widget _buildIcons(List<Offset> centers, Size icon) {
+    final RatingImages? images = _images;
+    if (images == null) return const SizedBox.expand();
+
+    return Stack(
+      children: [
+        for (int i = 0; i < centers.length; i++)
+          if (_isIconShown(i))
+            Positioned(
+              left: centers[i].dx - icon.width / 2,
+              top: centers[i].dy - icon.height / 2,
+              width: icon.width,
+              height: icon.height,
+              child: GestureDetector(
+                onTap: _canEditValue ? () => widget.onValueChanged!(i + 1) : null,
+                child: MouseRegion(
+                  cursor: _canEditValue ? SystemMouseCursors.click : MouseCursor.defer,
+                  child: RatingIcon(
+                    images: images,
+                    filled: i < _value,
+                    fillColor: Color(widget.zone.fillColor),
+                    outlineColor: Color(widget.zone.outlineColor),
+                    emptyColor: Color(widget.zone.emptyColor),
+                  ),
+                ),
+              ),
+            ),
+      ],
     );
   }
 

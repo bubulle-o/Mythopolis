@@ -1,10 +1,14 @@
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:mythopolis/providers/template_provider.dart';
+import 'package:mythopolis/models/sheet_template.dart';
+import 'package:mythopolis/providers/sheet_template_provider.dart';
+import 'package:mythopolis/screens/modify_template_screen.dart';
+import 'package:mythopolis/services/sheet_template_service.dart';
 import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/click_cooldown.dart';
 import 'package:provider/provider.dart';
 import 'dart:ui' as ui;
 
@@ -39,6 +43,9 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
   int _imageWidth = 0;
   int _imageHeight = 0;
 
+  // Anti double-clic : « Créer » bloqué 0,5 s après un clic (voir ClickCooldown)
+  final ClickCooldown _cooldown = ClickCooldown();
+
   @override
   void initState() {
     super.initState();
@@ -50,6 +57,7 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
     _tabController.dispose();
     _heightController.dispose();
     _widthController.dispose();
+    _cooldown.dispose();
     super.dispose();
   }
 
@@ -60,19 +68,19 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
   @override
   Widget build(BuildContext context) {
     
-    return Dialog(
+    // Fenêtre libre, dans le cadre des menus (bord doré, fond sombre)
+    return FramedDialog.custom(
       child: SizedBox(
         width: 400,
         height: 450,
         child: Column(
           children: [
             Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                widget.name,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              // Titre en or (bleu nuit en thème clair)
+              child: Text(widget.name, style: MenuLook.title(context)),
             ),
+            const MenuDivider(), // trait doré sous le titre
 
             TabBar(
               controller: _tabController,
@@ -153,15 +161,19 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
   Widget _buildSelector(){
     return Column(
       children: [
+        // Touche Entrée : crée la template (les tailles sont vérifiées par
+        // _onCreate, qui affiche un message si elles sont invalides)
         TextField(
           controller: _widthController,
           decoration: InputDecoration(hintText: 'Largeur (<2048)'),
-          keyboardType: TextInputType.number
+          keyboardType: TextInputType.number,
+          onSubmitted: (_) => _cooldown.run(_onCreate),
         ),
         TextField(
           controller: _heightController,
           decoration: InputDecoration(hintText: 'Hauteur (<2048)'),
-          keyboardType: TextInputType.number 
+          keyboardType: TextInputType.number,
+          onSubmitted: (_) => _cooldown.run(_onCreate),
         )
       ]
     );
@@ -229,7 +241,7 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
   Future<bool> _confirmCompression() async {
     final bool? result = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FramedDialog(
         title: Text('Image trop grande'),
         content: Text('Cette image dépasse 2048 px et va être compressée. Continuer ?'),
         actions: [
@@ -262,9 +274,13 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
             onPressed: () => Navigator.pop(context),
             child: Text('Annuler'),
           ),
-          TextButton(
-            onPressed: _onCreate,
-            child: Text('Créer'),
+          // Grisé pendant le blocage anti double-clic
+          ListenableBuilder(
+            listenable: _cooldown,
+            builder: (context, _) => TextButton(
+              onPressed: _cooldown.isBlocked ? null : () => _cooldown.run(_onCreate),
+              child: Text('Créer'),
+            ),
           ),
         ],
       ),
@@ -303,7 +319,7 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
   }
 
 
-  void _onCreate() async {
+  Future<void> _onCreate() async {
     try {
       final size = _resolveCanvasSize();
 
@@ -319,13 +335,23 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
         backgroundPath = _imagePath;
       }
 
-      await context.read<TemplateProvider>().createTemplate(
+      // Lus AVANT les attentes : le contexte de la fenêtre disparaît
+      // quand elle se ferme
+      final templateProvider = context.read<SheetTemplateProvider>();
+      final NavigatorState navigator = Navigator.of(context);
+
+      final String id = await templateProvider.createTemplate(
         widget.name, size.$1, size.$2, backgroundPath,
       );
+      final SheetTemplate template = await SheetTemplateService().loadTemplate(id);
 
       if (!mounted) return;
-      Navigator.pop(context);
-      // TODO : ouvrir l'éditeur
+      // Ferme la fenêtre (true = template créée), puis ouvre directement
+      // l'éditeur de la template
+      navigator.pop(true);
+      navigator.push(MaterialPageRoute(
+        builder: (context) => ModifyTemplateScreen(template: template),
+      ));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

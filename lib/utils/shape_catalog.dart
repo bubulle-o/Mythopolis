@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
+import 'package:mythopolis/services/user_graphism.dart';
 
 
 //////////////////////////////////////////////////////
@@ -46,20 +48,40 @@ class ShapeCatalog {
   // pas deux chargements.
   static final Map<String, Future<ShapeInfo>> _cache = {};
 
-  /// Chemins de toutes les formes PNG, triés par nom.
+  /// Chemins de toutes les formes PNG (celles de l'appli, puis celles
+  /// de l'utilisateur, voir UserGraphism), triés par nom.
   static Future<List<String>> listShapePaths() async {
     final AssetManifest manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
     final List<String> paths = manifest
         .listAssets()
         .where((path) => path.startsWith(_folder) && path.toLowerCase().endsWith('.png'))
         .toList();
+    paths.addAll(await listUserShapePaths());
     paths.sort((a, b) => nameOf(a).compareTo(nameOf(b)));
     return paths;
   }
 
-  /// "lib/graphism/photo_zone/circle.png" → "circle".
+  /// Chemins des formes ajoutées par l'utilisateur, triés par nom.
+  static Future<List<String>> listUserShapePaths() async {
+    final Directory dir = await UserGraphism.folder(UserGraphism.shapeKind);
+    final List<String> paths = [];
+    await for (final FileSystemEntity entity in dir.list()) {
+      // (Sauf les formes déjà supprimées, encore visibles un moment sous
+      // Windows : voir UserGraphism.isDeleted)
+      if (entity is File &&
+          entity.path.toLowerCase().endsWith('.png') &&
+          !UserGraphism.isDeleted(entity.path)) {
+        paths.add(entity.path);
+      }
+    }
+    paths.sort((a, b) => nameOf(a).compareTo(nameOf(b)));
+    return paths;
+  }
+
+  /// "lib/graphism/photo_zone/circle.png" → "circle" (marche aussi pour
+  /// un chemin Windows, avec des « \ »).
   static String nameOf(String assetPath) {
-    final String fileName = assetPath.split('/').last;
+    final String fileName = assetPath.split(RegExp(r'[\\/]')).last;
     final int dot = fileName.lastIndexOf('.');
     return dot == -1 ? fileName : fileName.substring(0, dot);
   }
@@ -69,20 +91,60 @@ class ShapeCatalog {
     return _cache.putIfAbsent(assetPath, () => _load(assetPath));
   }
 
-  static Future<ShapeInfo> _load(String assetPath) async {
-    final ByteData data = await rootBundle.load(assetPath);
-    final Uint8List bytes = data.buffer.asUint8List();
+  /// Oublie une forme gardée en mémoire (forme supprimée).
+  static void forget(String assetPath) => _cache.remove(assetPath);
 
+  static Future<ShapeInfo> _load(String assetPath) async {
+    // Forme de l'appli : asset ; de l'utilisateur : fichier
+    final Uint8List bytes = UserGraphism.isUserFile(assetPath)
+        ? await File(assetPath).readAsBytes()
+        : (await rootBundle.load(assetPath)).buffer.asUint8List();
+
+    final (Uint8List png, double aspectRatio) = await trim(bytes);
+    return ShapeInfo(assetPath: assetPath, bytes: png, aspectRatio: aspectRatio);
+  }
+
+  /// Retire les marges transparentes d'un PNG de forme.
+  /// Retourne le PNG recadré et ses proportions (largeur / hauteur).
+  /// Sert aussi pour l'aperçu d'une forme pas encore enregistrée.
+  static Future<(Uint8List, double)> trim(Uint8List bytes) async {
     // Décodage + recadrage dans un isolate : ne fige pas l'interface
     final (Uint8List png, int width, int height) =
         await Isolate.run(() => _trimTransparentMargins(bytes));
-
-    return ShapeInfo(
-      assetPath: assetPath,
-      bytes: png,
-      aspectRatio: width / height,
-    );
+    return (png, width / height);
   }
+
+  /// Recrée un PNG de forme tout en gris (le gris des zones photo vides),
+  /// en gardant sa transparence : seule la forme compte, pas les
+  /// couleurs de l'image choisie.
+  static Future<Uint8List> toGrey(Uint8List bytes) =>
+      Isolate.run(() => _greyShape(bytes));
+}
+
+
+//////////////////////////////////////////////////////
+//            FORME EN GRIS (ISOLATE)               //
+//////////////////////////////////////////////////////
+
+/// Copie du PNG où chaque pixel devient gris 9E9E9E (= kEmptyPhotoGrey),
+/// avec SA transparence d'origine.
+/// Fonction de premier niveau : elle tourne dans un isolate.
+Uint8List _greyShape(Uint8List bytes) {
+  final img.Image? decoded = img.decodePng(bytes);
+  if (decoded == null) throw Exception('Forme illisible');
+
+  // Toujours 4 canaux (rouge, vert, bleu, transparence) sur 8 bits :
+  // un PNG sans transparence ou en palette est d'abord converti
+  final img.Image image = decoded.convert(format: img.Format.uint8, numChannels: 4);
+
+  for (final pixel in image) {
+    pixel
+      ..r = 0x9E
+      ..g = 0x9E
+      ..b = 0x9E;
+    // pixel.a (transparence) n'est pas touché
+  }
+  return img.encodePng(image);
 }
 
 

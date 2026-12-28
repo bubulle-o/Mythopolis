@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/services/zone_order_service.dart';
 import 'package:mythopolis/models/rating_zone.dart';
 import 'package:mythopolis/services/rating_zone_service.dart';
 
@@ -54,6 +55,20 @@ class RatingZoneProvider extends ChangeNotifier {
   /// Enregistre toutes les valeurs d'une jauge (position, taille, options).
   Future<void> updateRatingZone(RatingZone zone) async {
     await _service.updateRatingZone(zone);
+    await _reload();
+  }
+
+  /// Duplique la jauge (décalée, au premier plan) et retourne l'ID de la copie.
+  Future<String> duplicateZone(String id) async {
+    final String newId = await ZoneOrderService()
+        .duplicate(table: 'ratingZones', prefix: 'ratingZone_', zoneId: id);
+    await _reload();
+    return newId;
+  }
+
+  /// Avance / recule la jauge dans l'ordre d'empilement de son type.
+  Future<void> moveZone(String id, ZoneMove move) async {
+    await ZoneOrderService().move(table: 'ratingZones', zoneId: id, move: move);
     await _reload();
   }
 

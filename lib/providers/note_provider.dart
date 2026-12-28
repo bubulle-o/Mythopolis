@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/models/crop_area.dart';
+import 'package:mythopolis/models/icon_style.dart';
 import 'package:mythopolis/services/note_service.dart';
-import 'package:mythopolis/utils/enum.dart';
 import '../models/note.dart';
-import 'package:image_picker/image_picker.dart';
 
 //////////////////////////////////////////////////////
 //                    PROVIDER                      //
@@ -15,10 +15,7 @@ class NoteProvider extends ChangeNotifier {
   final NoteService _service = NoteService();
 
   // Cache : parentId → liste des notes de ce dossier
-  Map<String, List<Note>> _notesByParent = {};
-
-  // Résultats de la dernière recherche
-  List<Note> _searchResults = [];
+  final Map<String, List<Note>> _notesByParent = {};
 
 
   //////////////////////////////////////////////////////
@@ -30,12 +27,7 @@ class NoteProvider extends ChangeNotifier {
     return _notesByParent[parentId] ?? [];
   }
 
-  /// Retourne les résultats de la dernière recherche.
-  List<Note> getSearchNotes() {
-    return _searchResults;
-  }
-
-    /// Retourne tous les dossiers (utilisé pour construire l'arbre de déplacement).
+  /// Retourne toutes les notes (arborescence du sélecteur de liens).
   Future<List<Note>> getAllNotes() async {
     return await _service.getAllNotes();
   }
@@ -51,15 +43,12 @@ class NoteProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Crée une note et recharge la liste du dossier parent.
-  Future<void> createNote(String name, String parentFolder, String? iconPath) async {
-    try {
-      await _service.createNote(name, parentFolder, iconPath);
-      await loadNotes(parentFolder);
-      notifyListeners();
-    } catch (e) {
-      rethrow;
-    }
+  /// Crée une note, recharge la liste du dossier parent et retourne la
+  /// note créée (pour l'ouvrir directement en édition).
+  Future<Note> createNote(String name, String parentFolder, String? iconPath) async {
+    final String id = await _service.createNote(name, parentFolder, iconPath);
+    await loadNotes(parentFolder);
+    return _service.loadNote(id);
   }
 
   /// Met à jour une note (nom, parent, contenu). Recharge les deux parents
@@ -75,6 +64,19 @@ class NoteProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Duplique une note (texte et bannière compris) dans le même dossier.
+  Future<void> duplicateNote(Note note) async {
+    await _service.duplicateNote(note.id);
+    await loadNotes(note.parentFolder);
+  }
+
+  /// Change l'apparence de l'icône d'une note (design + couleurs), puis
+  /// recharge les notes de son dossier.
+  Future<void> setIconStyle(Note note, IconStyle style) async {
+    await _service.setIconStyle(note.id, style);
+    await loadNotes(note.parentFolder);
+  }
+
   /// Supprime une note et recharge la liste du dossier parent.
   Future<void> deleteNote(String id, String parentFolder) async {
     await _service.deleteNote(id);
@@ -85,29 +87,21 @@ class NoteProvider extends ChangeNotifier {
   //                 Bannière                      //
   ///////////////////////////////////////////////////
 
-  Future<void> pickBanner(String id, XFile? image) async{
-    await _service.pickBanner(id, image);
+  /// Nouvelle bannière : image [sourcePath] recadrée selon [crop].
+  Future<void> setBanner(String id, String sourcePath, CropArea crop) async {
+    await _service.setBanner(id, sourcePath, crop);
     notifyListeners();
-  } 
+  }
 
+  /// Nouveau recadrage de la bannière, à partir de son image d'origine.
+  Future<void> recropBanner(String id, CropArea crop) async {
+    await _service.recropBanner(id, crop);
+    notifyListeners();
+  }
 
+  /// Retire la bannière.
   Future<void> removeBanner(String id) async{
     await _service.removeBanner(id);
-    notifyListeners();
-  }
-
-
-  Future<void> changeBannerAlignment(String id, BannerAlignment alignment) async{
-    await _service.changeBannerAlignment(id, alignment);
-    notifyListeners();
-  }
-
-  //////////////////////////////////////////////////////
-  //                   RECHERCHE                      //
-  //////////////////////////////////////////////////////
-
-  Future<void> searchNotes(String query, String parentFolder) async {
-    _searchResults = await _service.searchNote(query, parentFolder);
     notifyListeners();
   }
 }

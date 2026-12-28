@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/crop_area.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
 
 
 //////////////////////////////////////////////////////
@@ -21,16 +23,24 @@ import 'package:mythopolis/models/crop_area.dart';
 ///
 /// Retourne la zone choisie en pixels de l'image ORIGINALE, ou null si
 /// annulé. Aucune compression ici : elle est faite ensuite par le service.
+///
+/// Sert aussi aux photos des zones photo : avec [shapeMask] (PNG de la
+/// forme), l'intérieur du cadre hors de la forme est grisé aussi, pour
+/// voir exactement ce qui restera de la photo.
 class BackgroundCropDialog extends StatefulWidget {
   final String imagePath;
   final int targetWidth;
   final int targetHeight;
+  final String title;
+  final Uint8List? shapeMask;
 
   const BackgroundCropDialog({
     super.key,
     required this.imagePath,
     required this.targetWidth,
     required this.targetHeight,
+    this.title = "Recadrer l'image de fond",
+    this.shapeMask,
   });
 
   /// Ouvre l'outil et attend le résultat.
@@ -39,6 +49,8 @@ class BackgroundCropDialog extends StatefulWidget {
     required String imagePath,
     required int targetWidth,
     required int targetHeight,
+    String title = "Recadrer l'image de fond",
+    Uint8List? shapeMask,
   }) {
     return showDialog<CropArea>(
       context: context,
@@ -47,6 +59,8 @@ class BackgroundCropDialog extends StatefulWidget {
         imagePath: imagePath,
         targetWidth: targetWidth,
         targetHeight: targetHeight,
+        title: title,
+        shapeMask: shapeMask,
       ),
     );
   }
@@ -298,11 +312,15 @@ class _BackgroundCropDialogState extends State<BackgroundCropDialog> {
         height: screen.height * 0.85,
         child: Column(
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(
-                "Recadrer l'image de fond",
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                widget.title,
+                // Police des grands titres, sans gras
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontFamily: MenuLook.titleFont,
+                ),
               ),
             ),
             Expanded(child: _buildCropArea()),
@@ -378,6 +396,22 @@ class _BackgroundCropDialogState extends State<BackgroundCropDialog> {
                           ),
                         ),
                       ),
+                      // Forme d'une zone photo : dans le cadre, tout ce qui
+                      // est HORS de la forme est grisé. srcOut garde la
+                      // couleur là où la forme est transparente.
+                      if (widget.shapeMask != null)
+                        Positioned.fromRect(
+                          rect: _frame,
+                          child: IgnorePointer(
+                            child: Image.memory(
+                              widget.shapeMask!,
+                              fit: BoxFit.fill,
+                              color: Colors.black.withValues(alpha: 0.6),
+                              colorBlendMode: BlendMode.srcOut,
+                              gaplessPlayback: true,
+                            ),
+                          ),
+                        ),
                       // Voile + bordure du cadre ; ne capte pas les gestes
                       Positioned.fill(
                         child: IgnorePointer(

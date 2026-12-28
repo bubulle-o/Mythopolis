@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/folder.dart';
+import '../models/icon_style.dart';
 import '../services/folder_service.dart';
 
 
@@ -15,10 +16,7 @@ class FolderProvider extends ChangeNotifier {
   final FolderService _service = FolderService();
 
   // Cache : parentId → liste de ses enfants directs
-  Map<String?, List<Folder>> _foldersByParent = {};
-
-  // Résultats de la dernière recherche
-  List<Folder> _searchResults = [];
+  final Map<String?, List<Folder>> _foldersByParent = {};
 
 
   //////////////////////////////////////////////////////
@@ -28,11 +26,6 @@ class FolderProvider extends ChangeNotifier {
   /// Retourne les enfants directs d'un dossier ([] si pas encore chargés).
   List<Folder> getFolders(String? parentId) {
     return _foldersByParent[parentId] ?? [];
-  }
-
-  /// Retourne les résultats de la dernière recherche.
-  List<Folder> getSearchFolders() {
-    return _searchResults;
   }
 
 
@@ -58,6 +51,8 @@ class FolderProvider extends ChangeNotifier {
   }
 
   /// Renomme ou déplace un dossier, puis recharge les deux parents concernés.
+  /// [newParentFolder] : le parent voulu ; null = la racine (« Bureau »).
+  /// Pour un simple renommage, passer le parent actuel.
   Future<void> changeFolder(String id, String? name, String? newParentFolder) async {
     Folder old = await _service.loadFolder(id);
     String? oldParentFolder = old.parentFolder;
@@ -65,6 +60,13 @@ class FolderProvider extends ChangeNotifier {
     await loadFolders(newParentFolder);
     await loadFolders(oldParentFolder);
     notifyListeners();
+  }
+
+  /// Change l'apparence de l'icône d'un dossier (design + couleurs) et
+  /// recharge son parent.
+  Future<void> setIconStyle(Folder folder, IconStyle style) async {
+    await _service.setIconStyle(folder.id, style);
+    await loadFolders(folder.parentFolder);
   }
 
   /// Supprime un dossier et recharge la liste du parent.
@@ -77,15 +79,5 @@ class FolderProvider extends ChangeNotifier {
   /// Retourne tous les dossiers (utilisé pour construire l'arbre de déplacement).
   Future<List<Folder>> getAllFolders() async {
     return await _service.getAllFolders();
-  }
-
-
-  //////////////////////////////////////////////////////
-  //                   RECHERCHE                      //
-  //////////////////////////////////////////////////////
-
-  Future<void> searchFolders(String query, Folder? folder) async {
-    _searchResults = await _service.searchFolder(query, folder);
-    notifyListeners();
   }
 }

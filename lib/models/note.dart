@@ -1,3 +1,4 @@
+import 'package:mythopolis/models/icon_style.dart';
 import 'package:mythopolis/utils/enum.dart';
 
 //////////////////////////////////////////////////////
@@ -14,10 +15,37 @@ class Note {
   String? iconPath;
   String? content;   // Delta JSON produit par flutter_quill
   String? bookmarks; // signets éventuels (non encore implémentés)
-  String? bannerPath;
-  BannerAlignment  bannerAlignment;
+  String? bannerPath;         // bannière RECADRÉE (celle qu'on affiche)
+  BannerAlignment  bannerAlignment; // plus utilisé (ancien recadrage par alignement)
+  /// Image d'ORIGINE de la bannière, gardée pour pouvoir la recadrer
+  /// plus tard (menu « Recadrer »). Null si pas de bannière.
+  String? bannerOriginalPath;
+  /// Dernière modification (création, ouverture), en millisecondes
+  /// depuis 1970 : sert au tri.
+  int lastModified;
+  /// Design de l'icône (images `note_<design>_<couche>.png` ; les
+  /// couches manquantes en dessous viennent de note_default : voir
+  /// IconCatalog).
+  String iconDesign;
+  /// Couleur de chaque couche de l'icône, du fond vers l'avant (ARGB).
+  /// Vide = couleurs par défaut du thème actif (voir
+  /// default_icon_colors.dart).
+  List<int> iconColors;
 
-  Note(this.id, this.name, this.parentFolder, this.iconPath, this.content, this.bookmarks, this.bannerPath, this.bannerAlignment);
+  /// Valeurs par défaut d'une note : design « default » (note_default_1
+  /// à _4). Une NOUVELLE note reçoit ses vraies couleurs à la création
+  /// (NoteService.createNote), selon le thème de ce moment-là.
+  static const String defaultIconDesign = 'default';
+  static const List<int> defaultIconColors = [];
+
+  Note(this.id, this.name, this.parentFolder, this.iconPath, this.content, this.bookmarks, this.bannerPath, this.bannerAlignment,
+      {this.bannerOriginalPath,
+      this.lastModified = 0,
+      this.iconDesign = defaultIconDesign,
+      this.iconColors = defaultIconColors});
+
+  /// L'apparence de l'icône (design + couleurs).
+  IconStyle get iconStyle => IconStyle(iconDesign, iconColors);
 
 
   //////////////////////////////////////////////////////
@@ -35,6 +63,10 @@ class Note {
       "bookmarks": bookmarks,
       "bannerPath": bannerPath,
       "bannerAlignment" : bannerAlignment.name,
+      "bannerOriginalPath": bannerOriginalPath,
+      "lastModified": lastModified,
+      "iconDesign": iconDesign,
+      "iconColors": IconStyle.encodeColors(iconColors),
     };
   }
 
@@ -48,7 +80,12 @@ class Note {
       data["content"],
       data["bookmarks"],
       data["bannerPath"],
-      BannerAlignment.values.firstWhere((e) => e.name == data["bannerAlignment"])
+      BannerAlignment.values.firstWhere((e) => e.name == data["bannerAlignment"]),
+      bannerOriginalPath: data["bannerOriginalPath"],
+      lastModified: (data["lastModified"] as int?) ?? 0,
+      // NULL en base = valeurs par défaut
+      iconDesign: (data["iconDesign"] as String?) ?? defaultIconDesign,
+      iconColors: IconStyle.decodeColors(data["iconColors"]),
     );
   }
 }

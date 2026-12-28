@@ -1,15 +1,52 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/providers/page_provider.dart';
 import 'package:mythopolis/screens/folder_screen.dart';
-import 'package:mythopolis/screens/folder_search_delegate.dart';
+import 'package:mythopolis/models/map_model.dart';
+import 'package:mythopolis/models/note.dart';
+import 'package:mythopolis/models/sheet.dart';
+import 'package:mythopolis/screens/map_screen.dart';
+import 'package:mythopolis/models/rubric.dart';
+import 'package:mythopolis/screens/rubric_screen.dart';
+import 'package:mythopolis/services/rubric_service.dart';
 import 'package:mythopolis/screens/modify_template_screen.dart';
+import 'package:mythopolis/screens/note_read_screen.dart';
+import 'package:mythopolis/screens/sheet_screen.dart';
 import 'package:mythopolis/screens/widgets/create_template_dialog.dart';
+import 'package:mythopolis/providers/settings_provider.dart';
+import 'package:mythopolis/screens/widgets/framed_page.dart';
+import 'package:mythopolis/screens/widgets/tab_icon.dart';
+import 'package:mythopolis/models/tag.dart';
+import 'package:mythopolis/screens/widgets/object_actions.dart';
+import 'package:mythopolis/screens/widgets/object_info_menu.dart';
+import 'package:mythopolis/services/tag_service.dart';
+import 'package:mythopolis/screens/widgets/object_icons.dart';
+import 'package:mythopolis/screens/widgets/settings_button.dart';
+import 'package:mythopolis/services/folder_service.dart';
+import 'package:mythopolis/services/map_service.dart';
+import 'package:mythopolis/services/note_service.dart';
+import 'package:mythopolis/services/sheet_service.dart';
 import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/sorting.dart';
+import 'package:mythopolis/utils/click_cooldown.dart';
 import 'package:provider/provider.dart';
 import '../providers/folder_provider.dart';
 import 'package:mythopolis/models/folder.dart';
-import 'package:mythopolis/providers/template_provider.dart';
-import 'package:mythopolis/models/template.dart';
+import 'package:mythopolis/providers/sheet_template_provider.dart';
+import 'package:mythopolis/models/sheet_template.dart';
+import 'package:mythopolis/providers/rubric_template_provider.dart';
+import 'package:mythopolis/models/rubric_template.dart';
+import 'package:mythopolis/screens/modify_rubric_template_screen.dart';
+import 'package:mythopolis/screens/widgets/rubric_template_dialogs.dart';
+import 'package:mythopolis/services/rubric_template_service.dart';
+import 'package:mythopolis/models/dictionary.dart';
+import 'package:mythopolis/screens/dictionary_screen.dart';
+import 'package:mythopolis/screens/widgets/word_popup.dart';
+import 'package:mythopolis/services/dictionary_service.dart';
+import 'package:mythopolis/models/calendar.dart';
+import 'package:mythopolis/screens/calendar_screen.dart';
+import 'package:mythopolis/screens/widgets/create_calendar_dialog.dart';
+import 'package:mythopolis/services/calendar_service.dart';
 
 
 //////////////////////////////////////////////////////
@@ -29,6 +66,26 @@ class _HomeScreenState extends State<HomeScreen>
 
   late TabController _tabController;
 
+  /// Numéros des onglets, de haut en bas (même ordre que dans build).
+  static const int _foldersTab = 0;
+  static const int _dictionariesTab = 1;
+  static const int _calendarsTab = 2;
+  static const int _templatesTab = 3;
+
+  /// Après une création (bouton +) : passe à l'onglet de l'objet créé,
+  /// pour qu'on le voie au retour.
+  void _showTab(int tab) {
+    if (mounted) _tabController.animateTo(tab);
+  }
+
+  /// Les dictionnaires, de A à Z (onglet « Dictionnaires »). Pas de
+  /// provider : relus ici après chaque changement (voir _loadDictionaries).
+  List<Dictionary> _dictionaries = [];
+
+  /// Les calendriers, de A à Z. Comme les dictionnaires : pas de provider,
+  /// relus après chaque changement (voir _loadCalendars).
+  List<Calendar> _calendars = [];
+
   //////////////////////////////////////////////////////
   //                 INITIALISATION                   //
   //////////////////////////////////////////////////////
@@ -36,11 +93,27 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     Future.microtask(() {
+      if (!mounted) return; // écran fermé entre-temps
       context.read<FolderProvider>().loadFolders(null);
-      context.read<TemplateProvider>().loadTemplates();
+      context.read<SheetTemplateProvider>().loadTemplates();
+      context.read<RubricTemplateProvider>().loadTemplates();
     });
+    _loadDictionaries();
+    _loadCalendars();
+  }
+
+  /// (Re)lit la liste des dictionnaires.
+  Future<void> _loadDictionaries() async {
+    final List<Dictionary> dictionaries = await DictionaryService().getAllDictionaries();
+    if (mounted) setState(() => _dictionaries = dictionaries);
+  }
+
+  /// (Re)lit la liste des calendriers.
+  Future<void> _loadCalendars() async {
+    final List<Calendar> calendars = await CalendarService().getAllCalendars();
+    if (mounted) setState(() => _calendars = calendars);
   }
 
 
@@ -50,412 +123,672 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    final folderProvider = context.watch<FolderProvider>();
-    final templateProvider = context.watch<TemplateProvider>();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Mythopolis'),
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: [
-            Tab(text: 'Dossiers'),
-            Tab(text: 'Templates'),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(Icons.search),
-            onPressed: () => showSearch(
-              context: context,
-              delegate: FolderSearchDelegate(null),
-            ),
-          ),
-        ],
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          // Onglet Dossiers
-          ListView.builder(
-            itemCount: folderProvider.getFolders(null).length,
-            itemBuilder: (context, index) {
-              final folder = folderProvider.getFolders(null)[index];
-              return _buildFolderTile(context, folder);
-            },
-          ),
-          // Onglet Templates
-          ListView.builder(
-            itemCount: templateProvider.getTemplates().length,
-            itemBuilder: (context, index) {
-              final template = templateProvider.getTemplates()[index];
-              return _buildTemplateTile(context, template);
-            },
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showCreateMenu(context),
-        child: Icon(Icons.add),
-      ),
+    final templateProvider = context.watch<SheetTemplateProvider>();
+    // Dossiers de la racine, triés selon le réglage (par catégorie et
+    // alphabétique : de A à Z ; dernière modification : récent d'abord)
+    final SortMode sortMode = context.watch<SettingsProvider>().sortMode;
+    final List<Folder> rootFolders = sortItems(
+      context.watch<FolderProvider>().getFolders(null),
+      sortMode,
     );
-  }
 
+    // Templates (de fiche, puis de rubrique), filtrées par la recherche si
+    // elle est ouverte
+    final List<SheetTemplate> templates = templateProvider
+        .getTemplates()
+        .where((t) => matchesSearch(t.name, _query))
+        .toList();
+    final List<RubricTemplate> rubricTemplates = context
+        .watch<RubricTemplateProvider>()
+        .getTemplates()
+        .where((t) => matchesSearch(t.name, _query))
+        .toList();
 
-  /// Tuile d'un dossier, avec icône et menu contextuel.
-  Widget _buildFolderTile(BuildContext context, Folder folder) {
-    return GestureDetector(
-      onSecondaryTapUp: (details) => _showContextMenu(
-        context,
-        details.globalPosition,
-        onRename: () => _showRenameDialog(context, folder),
-        onMove: () => _showMoveDialog(context, folder),
-        onDelete: () => _showDeleteDialog(context, folder),
-      ),
-      child: ListTile(
-        leading: Icon(Icons.folder),
-        title: Text(folder.name),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => FolderScreen(folder: folder)),
-        ).then((_) => context.read<FolderProvider>().loadFolders(null)),
-      ),
-    );
-  }
+    // Dictionnaires, filtrés par la recherche si elle est ouverte
+    final List<Dictionary> dictionaries =
+        _dictionaries.where((d) => matchesSearch(d.name, _query)).toList();
 
-  /// Tuile d'un template. Le clic ouvrira l'éditeur (à venir).
-  Widget _buildTemplateTile(BuildContext context, Template template) {
-    return GestureDetector(
-      onSecondaryTapUp: (details) => _showContextMenu(
-        context,
-        details.globalPosition,
-        onRename: () {},   // TODO
-        onMove: null,      // un template ne se déplace pas
-        onDelete: () {},   // TODO
-      ),
-      child: ListTile(
-        leading: Icon(Icons.description),
-        title: Text(template.name),
-        subtitle: Text('${template.canvasWidth} × ${template.canvasHeight} px'),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => ModifyTemplateScreen(template: template)),
-        ).then((_) => context.read<PageProvider>().loadPagesFromTemplate(template.id)),
-      ),
-    );
-  }
+    // Calendriers, filtrés de la même façon
+    final List<Calendar> calendars =
+        _calendars.where((c) => matchesSearch(c.name, _query)).toList();
 
+    // Recherche en cours : l'onglet Dossiers montre les résultats de
+    // TOUTE l'appli (dossiers, notes, fiches, cartes), avec leur chemin
+    final bool searching = _query.trim().isNotEmpty;
+    final List<Object> results = searching ? _searchResults(sortMode) : const [];
 
-
-  /// Affiche le menu contextuel à la position du clic droit.
-  /// Une entrée dont la callback est null n'est pas affichée.
-  void _showContextMenu(
-    BuildContext context,
-    Offset position, {
-    VoidCallback? onRename,
-    VoidCallback? onMove,
-    VoidCallback? onDelete,
-  }) {
-    showMenu(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx, position.dy, position.dx, position.dy,
-      ),
-      items: [
-        if (onRename != null)
-          PopupMenuItem(value: 'rename', child: Text('Renommer')),
-        if (onMove != null)
-          PopupMenuItem(value: 'move', child: Text('Déplacer')),
-        if (onDelete != null)
-          PopupMenuItem(value: 'delete', child: Text('Supprimer')),
+    // Même design que les dossiers (voir FramedPage)
+    return FramedPage(
+      title: 'Mythopolis',
+      tabs: const [
+        // Tous les dossiers (et la recherche globale)
+        (icon: TabIcon.folder(), label: 'Dossiers'),
+        // Icône PROVISOIRE (livre ouvert de Flutter), en attendant son dessin
+        (icon: TabIcon.flutter(Icons.auto_stories), label: 'Dictionnaires'),
+        (icon: TabIcon.flutter(calendarIcon), label: 'Calendriers'),
+        (icon: TabIcon.image('onglet_template.png'), label: 'Templates'),
       ],
-    ).then((value) {
-      if (value == 'rename') onRename?.call();
-      if (value == 'move') onMove?.call();
-      if (value == 'delete') onDelete?.call();
+      tabController: _tabController,
+      tabViews: [
+        // Onglet Dossiers (ou résultats de la recherche globale)
+        searching
+            ? ItemGrid(
+                itemCount: results.length,
+                // Plus hautes : le chemin et les étiquettes trouvées
+                // s'affichent dessous
+                cellHeight: FramedDesign.gridCellHeight + 32,
+                itemBuilder: (context, index) => _buildResultTile(results[index]),
+              )
+            : ItemGrid(
+                itemCount: rootFolders.length,
+                itemBuilder: (context, index) => _buildFolderTile(context, rootFolders[index]),
+              ),
+        // Onglet Dictionnaires : les dictionnaires (filtrés par la
+        // recherche si elle est ouverte)
+        ItemGrid(
+          itemCount: dictionaries.length,
+          itemBuilder: (context, index) => _buildDictionaryTile(dictionaries[index]),
+        ),
+        // Onglet Calendriers
+        ItemGrid(
+          itemCount: calendars.length,
+          itemBuilder: (context, index) => _buildCalendarTile(calendars[index]),
+        ),
+        // Onglet Templates : deux sections, « Fiches » puis « Rubriques »
+        _buildTemplatesTab(templates, rubricTemplates),
+      ],
+      onBack: null, // accueil : pas de retour
+      // + : la même fenêtre « Ajouter » dans tous les onglets
+      onAdd: (_) => _showCreateMenu(context),
+      onSearchChanged: _onSearchChanged,
+      searchHint: 'Rechercher partout',
+    );
+  }
+
+
+  //////////////////////////////////////////////////////
+  //               RECHERCHE GLOBALE                  //
+  //////////////////////////////////////////////////////
+
+  /// Texte de la recherche en cours ('' = pas de recherche).
+  String _query = '';
+
+  /// Tout le contenu de l'appli, chargé au début d'une recherche (null =
+  /// pas encore chargé). Sert aussi à afficher le chemin des résultats.
+  ({
+    List<Folder> folders,
+    List<Note> notes,
+    List<Sheet> sheets,
+    List<Rubric> rubrics,
+    List<MapModel> maps,
+    List<Dictionary> dictionaries,
+    List<DictionaryWord> words, // mots de tous les dictionnaires
+    List<Calendar> calendars,
+    // Étiquettes de chaque objet : ID → ses étiquettes (voir TagService)
+    Map<String, List<Tag>> tags,
+  })? _everything;
+
+  /// Nouvelle frappe dans la barre de recherche. Au début d'une
+  /// recherche, on (re)charge tout le contenu de l'appli.
+  Future<void> _onSearchChanged(String query) async {
+    final bool starting = _query.trim().isEmpty && query.trim().isNotEmpty;
+    setState(() => _query = query);
+    if (starting) await _loadEverything();
+  }
+
+  /// (Re)charge tout le contenu de l'appli pour la recherche.
+  Future<void> _loadEverything() async {
+    final folders = await FolderService().getAllFolders();
+    final notes = await NoteService().getAllNotes();
+    final sheets = await SheetService().getAllSheets();
+    final rubrics = await RubricService().getAllRubrics();
+    final maps = await MapService().getAllMaps();
+    final dictionaries = await DictionaryService().getAllDictionaries();
+    final words = await DictionaryService().getAllWords();
+    final calendars = await CalendarService().getAllCalendars();
+    final tags = await TagService().tagsByObject();
+    if (!mounted) return;
+    setState(() => _everything = (
+          folders: folders,
+          notes: notes,
+          sheets: sheets,
+          rubrics: rubrics,
+          maps: maps,
+          dictionaries: dictionaries,
+          words: words,
+          calendars: calendars,
+          tags: tags,
+        ));
+  }
+
+  /// Vrai si l'objet [id] nommé [name] correspond à la recherche : par
+  /// son nom, OU par une de ses étiquettes.
+  bool _matches(String id, String name) =>
+      matchesSearch(name, _query) ||
+      matchingTags(_everything?.tags[id], _query).isNotEmpty;
+
+  /// Éléments de toute l'appli qui correspondent (nom ou étiquette), triés
+  /// selon le réglage du tri.
+  List<Object> _searchResults(SortMode sortMode) {
+    final data = _everything;
+    if (data == null) return const []; // pas encore chargé
+    return sortItems<Object>([
+      ...data.folders.where((f) => _matches(f.id, f.name)),
+      ...data.notes.where((n) => _matches(n.id, n.name)),
+      ...data.sheets.where((s) => _matches(s.id, s.name)),
+      ...data.rubrics.where((r) => _matches(r.id, r.name)),
+      ...data.maps.where((m) => _matches(m.id, m.name)),
+      // Dictionnaires et mots : par leur nom seulement (pas d'étiquettes)
+      ...data.dictionaries.where((d) => matchesSearch(d.name, _query)),
+      ...data.words.where((w) => matchesSearch(w.name, _query)),
+      // Calendriers : pareil, par leur nom seulement
+      ...data.calendars.where((c) => matchesSearch(c.name, _query)),
+    ], sortMode);
+  }
+
+  /// Les étiquettes de [item] trouvées par la recherche, affichées en
+  /// pastilles sous son nom.
+  List<Tag> _foundTagsOf(Object item) =>
+      matchingTags(_everything?.tags[idOf(item)], _query);
+
+  /// Chemin d'un élément : ses dossiers parents, du plus haut au plus bas
+  /// (ex. « Monde › Personnages »). Vide à la racine.
+  String _pathOf(String? parentId) {
+    final List<Folder> folders = _everything?.folders ?? const [];
+    final Map<String, Folder> byId = {for (final f in folders) f.id: f};
+    final List<String> names = [];
+    while (parentId != null) {
+      final Folder? parent = byId[parentId];
+      if (parent == null) break;
+      names.insert(0, parent.name);
+      parentId = parent.parentFolder;
+    }
+    return names.join(' › ');
+  }
+
+  /// Un résultat de la recherche globale : icône selon le type, nom,
+  /// chemin dessous, puis les étiquettes trouvées (en or).
+  /// Double clic : l'ouvre (notes, fiches et cartes en lecture).
+  /// Clic gauche : menu étiquettes + « Cité par » ; clic droit : le même
+  /// menu que dans les dossiers. Après chaque changement, les résultats
+  /// sont rechargés.
+  Widget _buildResultTile(Object item) {
+    // Mot du dictionnaire : tuile à part (pas un écran, une fenêtre)
+    if (item is DictionaryWord) return _buildWordResultTile(item);
+
+    final (String name, String? parent, Widget screen) = switch (item) {
+      final Folder f => (f.name, f.parentFolder, FolderScreen(folder: f)),
+      final Note n => (n.name, n.parentFolder, NoteReadScreen(note: n)),
+      final Sheet s => (s.name, s.parentFolder, SheetScreen(sheet: s)),
+      final Rubric r => (r.name, r.parentFolder, RubricScreen(rubric: r)),
+      final MapModel m => (m.name, m.parentFolder, MapScreen(map: m)),
+      // Dictionnaire : pas de dossier parent, donc pas de chemin
+      final Dictionary d => (d.name, null, DictionaryScreen(dictionary: d)),
+      final Calendar c => (c.name, null, CalendarScreen(calendar: c)),
+      _ => ('', null, const SizedBox.shrink()),
+    };
+    final String path = _pathOf(parent);
+
+    return GridItem(
+      // Chaque objet (notes comprises) : son icône coloriée
+      image: objectIconOf(item, size: FramedDesign.gridIconSize),
+      name: name,
+      subtitle: path.isEmpty ? null : path,
+      tags: _foundTagsOf(item),
+      onInfo: (iconRect) => showObjectInfoMenu(
+        context,
+        item,
+        iconRect,
+        onChanged: _refreshAfterChange,
+      ),
+      onContextMenu: (iconRect) => showItemMenu(
+        context,
+        item,
+        iconRect,
+        onChanged: _refreshAfterChange,
+      ),
+      onOpen: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => screen),
+      ).then((_) {
+        // Au retour : des objets ont pu être supprimés, renommés ou
+        // déplacés depuis l'écran ouvert → résultats ET dossiers relus
+        _refreshAfterChange();
+      }),
+    );
+  }
+
+  /// Un mot du dictionnaire trouvé par la recherche : icône de son
+  /// dictionnaire, le mot, et le nom du dictionnaire dessous. Double clic :
+  /// la petite fenêtre de sa définition. (Pas de menu : on le modifie dans
+  /// son dictionnaire.)
+  Widget _buildWordResultTile(DictionaryWord word) {
+    // Son dictionnaire (pour l'icône et le nom), s'il est bien chargé
+    final Dictionary? dictionary = _everything?.dictionaries
+        .where((d) => d.id == word.parentDictionary)
+        .firstOrNull;
+    return GridItem(
+      image: dictionary == null
+          ? const Icon(Icons.auto_stories, size: FramedDesign.gridIconSize)
+          : objectIconOf(dictionary, size: FramedDesign.gridIconSize),
+      name: word.name,
+      subtitle: dictionary?.name,
+      onOpen: () => showWordDefinition(context, word.id),
+    );
+  }
+
+  /// Après une action sur un résultat : recharge les résultats, les
+  /// dossiers, les dictionnaires et les calendriers de l'accueil.
+  void _refreshAfterChange() {
+    if (!mounted) return;
+    _loadEverything();
+    _loadDictionaries();
+    _loadCalendars();
+    context.read<FolderProvider>().loadFolders(null);
+  }
+
+
+  //////////////////////////////////////////////////////
+  //               TUILES DE LA GRILLE                //
+  //////////////////////////////////////////////////////
+
+  // Clic droit sur une tuile : menu commun (voir showItemMenu, dans
+  // object_actions.dart) à côté de l'icône.
+
+  /// Tuile d'un dossier. Double clic : l'ouvre ; clic : menu étiquettes +
+  /// « Cité par » (voir showObjectInfoMenu).
+  Widget _buildFolderTile(BuildContext context, Folder folder) {
+    return GridItem(
+      image: objectIconOf(folder, size: FramedDesign.gridIconSize),
+      name: folder.name,
+      onInfo: (iconRect) => showObjectInfoMenu(context, folder, iconRect),
+      onContextMenu: (iconRect) => showItemMenu(context, folder, iconRect),
+      onOpen: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => FolderScreen(folder: folder)),
+      ).then((_) {
+        // Au retour : la liste a pu changer
+        if (context.mounted) context.read<FolderProvider>().loadFolders(null);
+      }),
+    );
+  }
+
+  /// Tuile d'un dictionnaire (icône encrier + plume coloriée). Double
+  /// clic : l'ouvre ; clic droit : Renommer, couleur de la plume,
+  /// Supprimer, Exporter. Au retour ou après une action : liste relue.
+  Widget _buildDictionaryTile(Dictionary dictionary) {
+    return GridItem(
+      image: objectIconOf(dictionary, size: FramedDesign.gridIconSize),
+      name: dictionary.name,
+      onContextMenu: (iconRect) => showItemMenu(
+        context,
+        dictionary,
+        iconRect,
+        onChanged: _loadDictionaries,
+      ),
+      onOpen: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => DictionaryScreen(dictionary: dictionary)),
+      ).then((_) => _loadDictionaries()),
+    );
+  }
+
+  /// Tuile d'un calendrier (icône Flutter coloriée). Mêmes gestes que les
+  /// dictionnaires (pas encore d'export).
+  Widget _buildCalendarTile(Calendar calendar) {
+    return GridItem(
+      image: objectIconOf(calendar, size: FramedDesign.gridIconSize),
+      name: calendar.name,
+      onContextMenu: (iconRect) => showItemMenu(
+        context,
+        calendar,
+        iconRect,
+        onChanged: _loadCalendars,
+      ),
+      onOpen: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => CalendarScreen(calendar: calendar)),
+      ).then((_) => _loadCalendars()),
+    );
+  }
+
+  /// Tuile d'une template. Simple clic : ouvre l'éditeur (pas d'étiquettes
+  /// ni de « Cité par » pour les templates).
+  Widget _buildTemplateTile(BuildContext context, SheetTemplate template) {
+    return GridItem(
+      image: objectIconOf(template, size: FramedDesign.gridIconSize),
+      name: template.name,
+      // Taille des pages, en petit sous le nom
+      subtitle: '${template.canvasWidth} × ${template.canvasHeight} px',
+      onContextMenu: (iconRect) => showItemMenu(context, template, iconRect),
+      onOpen: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => ModifyTemplateScreen(template: template)),
+      ).then((_) {
+        if (context.mounted) {
+          context.read<PageProvider>().loadPagesFromTemplate(template.id);
+        }
+      }),
+    );
+  }
+
+
+  /// Tuile d'une template de RUBRIQUE (timbre et son icône, pas de
+  /// sous-titre). Simple clic : ouvre son éditeur.
+  Widget _buildRubricTemplateTile(BuildContext context, RubricTemplate template) {
+    return GridItem(
+      image: objectIconOf(template, size: FramedDesign.gridIconSize),
+      name: template.name,
+      onContextMenu: (iconRect) => showItemMenu(context, template, iconRect),
+      onOpen: () => _openRubricTemplate(context, template),
+    );
+  }
+
+  /// Ouvre l'éditeur d'une template de rubrique ; au retour, relit la
+  /// liste des templates.
+  Future<void> _openRubricTemplate(BuildContext context, RubricTemplate template) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => ModifyRubricTemplateScreen(template: template)),
+    );
+    if (context.mounted) context.read<RubricTemplateProvider>().loadTemplates();
+  }
+
+
+  //////////////////////////////////////////////////////
+  //                 ONGLET TEMPLATES                 //
+  //////////////////////////////////////////////////////
+
+  /// L'onglet Templates : un titre et une grille par sorte de template,
+  /// dans une seule zone qui défile (voir SectionedItemGrid).
+  Widget _buildTemplatesTab(List<SheetTemplate> sheetTemplates, List<RubricTemplate> rubricTemplates) {
+    return SectionedItemGrid(sections: [
+      (
+        title: 'Fiches',
+        itemCount: sheetTemplates.length,
+        // Un peu plus hautes : la taille des pages s'affiche dessous
+        cellHeight: FramedDesign.gridCellHeight + 16,
+        itemBuilder: (context, index) => _buildTemplateTile(context, sheetTemplates[index]),
+      ),
+      (
+        title: 'Rubriques',
+        itemCount: rubricTemplates.length,
+        cellHeight: FramedDesign.gridCellHeight,
+        itemBuilder: (context, index) => _buildRubricTemplateTile(context, rubricTemplates[index]),
+      ),
+    ]);
+  }
+
+
+  //////////////////////////////////////////////////////
+  //                    CRÉATION                      //
+  //////////////////////////////////////////////////////
+
+  /// Bouton + (le même dans tous les onglets) : fenêtre (au milieu de
+  /// l'écran, fond add_menu_home.png) importer, nouveau dossier,
+  /// dictionnaire, calendrier, template de fiche ou de rubrique.
+  Future<void> _showCreateMenu(BuildContext context) async {
+    final String? choice = await showAddDialog<String>(
+      context,
+      // L'image du thème sert de fenêtre (cadre doré déjà dessiné)
+      background: 'add_menu_home.png',
+      // 2 lignes de 3 : Importer, Dossier, Dictionnaire / Calendrier,
+      // Template de fiche, Template de rubrique
+      rowLengths: const [3, 3],
+      [
+        (
+          value: 'import',
+          icon: const Icon(Icons.file_download, color: Colors.white, size: addIconSize),
+          label: 'Importer',
+        ),
+        // Dossier par défaut comme dans la grille, template jaune et
+        // blanche (voir whiteObjectIcon)
+        (
+          value: 'folder',
+          icon: whiteObjectIcon(ObjectKind.folder, size: addIconSize),
+          label: 'Dossier',
+        ),
+        (
+          value: 'dictionary',
+          icon: whiteObjectIcon(ObjectKind.dictionary, size: addIconSize),
+          label: 'Dictionnaire',
+        ),
+        (
+          value: 'calendar',
+          icon: whiteObjectIcon(ObjectKind.calendar, size: addIconSize),
+          label: 'Calendrier',
+        ),
+        (
+          value: 'template',
+          icon: whiteObjectIcon(ObjectKind.sheetTemplate, size: addIconSize),
+          label: 'Template de fiche',
+        ),
+        // Le timbre vide, blanc
+        (
+          value: 'rubricTemplate',
+          icon: whiteObjectIcon(ObjectKind.rubricTemplate, size: addIconSize),
+          label: 'Template de rubrique',
+        ),
+      ],
+    );
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'import':
+        // Fichier .mytho à l'accueil (une note, fiche ou carte seule va
+        // dans le dossier « Import », voir ImportService), puis rechargement
+        if (await importFromFile(context, null) && context.mounted) {
+          context.read<FolderProvider>().loadFolders(null);
+          context.read<SheetTemplateProvider>().loadTemplates();
+          context.read<RubricTemplateProvider>().loadTemplates();
+          _loadDictionaries(); // un dictionnaire a pu arriver
+        }
+      case 'folder': _showCreateFolderDialog(context);
+      case 'dictionary': _showCreateDictionaryDialog(context);
+      case 'calendar': _createCalendar(context);
+      case 'template': _showCreateTemplateDialog(context);
+      case 'rubricTemplate': _showCreateRubricTemplateDialog(context);
+    }
+  }
+
+  /// « Template de rubrique » : demande le nom, crée la template (avec sa
+  /// catégorie « Général »), puis ouvre directement son éditeur.
+  void _showCreateRubricTemplateDialog(BuildContext context) {
+    final RubricTemplateProvider provider = context.read<RubricTemplateProvider>();
+    // Navigateur de l'appli, gardé pour ouvrir l'éditeur après la fenêtre
+    final NavigatorState navigator = Navigator.of(context);
+    String? createdId; // rempli si la création a réussi
+
+    showRubricNameDialog(
+      context,
+      title: 'Nouvelle template de rubrique',
+      hint: 'Nom de la template',
+      confirm: 'Créer',
+      onSubmit: (name) async => createdId = await provider.createTemplate(name),
+    ).then((_) async {
+      final String? id = createdId;
+      if (id == null) return; // annulé
+      _showTab(_templatesTab);
+      final RubricTemplate template = await RubricTemplateService().loadTemplate(id);
+      if (!navigator.mounted) return;
+      await navigator.push(MaterialPageRoute(
+        builder: (context) => ModifyRubricTemplateScreen(template: template),
+      ));
+      provider.loadTemplates(); // au retour
     });
   }
 
+  // Fenêtres à un seul champ : la touche Entrée fait la même chose que le
+  // bouton de validation (submit), si le champ est rempli.
 
-
-  /// Demande à l'utilisateur ce qu'il veut créer.
-  void _showCreateMenu(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.folder),
-              title: Text('Nouveau dossier'),
-              onTap: () {
-                Navigator.pop(context);
-                _showCreateFolderDialog(context);
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.description),
-              title: Text('Nouvelle template'),
-              onTap: () {
-                Navigator.pop(context);
-                _showCreateTemplateDialog(context);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  //////////////////////////////////////////////////////
-  //                   DIALOGUES                      //
-  //////////////////////////////////////////////////////
-  
   /// Demande le nom du template, puis ouvre le dialog de choix du format.
   void _showCreateTemplateDialog(BuildContext context) {
     final TextEditingController controller = TextEditingController();
+    // [context] vient souvent du menu « + » (feuille du bas), qui se ferme
+    // aussitôt : on garde le NAVIGATEUR de l'appli, qui existe toujours,
+    // pour ouvrir ensuite la fenêtre de format.
+    final NavigatorState navigator = Navigator.of(context);
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Nouvelle template'),
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(hintText: 'Nom de la template'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Annuler'),
+      builder: (dialogContext) {
+        void submit() {
+          if (controller.text.isEmpty) return;
+          Navigator.pop(dialogContext); // ferme la popup du nom
+          showDialog<bool>(
+            context: navigator.context, // toujours valide
+            builder: (_) => CreateTemplateDialog(name: controller.text),
+          ).then((created) {
+            if (created == true) _showTab(_templatesTab);
+          });
+        }
+
+        return FramedDialog(
+          title: Text('Nouvelle template'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: InputDecoration(hintText: 'Nom de la template'),
+            onSubmitted: (_) => submit(), // touche Entrée
           ),
-          TextButton(
-            onPressed: () {
-              if (controller.text.isNotEmpty) {
-                Navigator.pop(context); // ferme la popup du nom
-                showDialog(
-                  context: context,
-                  builder: (_) => CreateTemplateDialog(name: controller.text),
-                );
-              }
-            },
-            child: Text('Suivant'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text('Annuler'),
+            ),
+            TextButton(onPressed: submit, child: Text('Suivant')),
+          ],
+        );
+      },
     );
+  }
+
+  /// « Dictionnaire » : demande le nom, crée le dictionnaire, puis l'ouvre
+  /// directement (pour y ajouter des entrées).
+  void _showCreateDictionaryDialog(BuildContext context) {
+    final TextEditingController controller = TextEditingController();
+    final NavigatorState navigator = Navigator.of(context);
+    // Anti double-clic : « Créer » bloqué 0,5 s après un clic
+    final ClickCooldown cooldown = ClickCooldown();
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        Future<void> submit() async {
+          if (controller.text.trim().isEmpty) return;
+          try {
+            final Dictionary dictionary =
+                await DictionaryService().createDictionary(controller.text);
+            if (!dialogContext.mounted) return;
+            Navigator.pop(dialogContext);
+            _showTab(_dictionariesTab);
+            await _loadDictionaries();
+            // Ouvre le nouveau dictionnaire ; au retour, liste relue
+            await navigator.push(MaterialPageRoute(
+              builder: (context) => DictionaryScreen(dictionary: dictionary),
+            ));
+            await _loadDictionaries();
+          } catch (e) {
+            if (!dialogContext.mounted) return;
+            ScaffoldMessenger.of(dialogContext).showSnackBar(
+              SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+            );
+          }
+        }
+
+        return FramedDialog(
+          title: const Text('Nouveau dictionnaire'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'Nom du dictionnaire'),
+            onSubmitted: (_) => cooldown.run(submit), // touche Entrée
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Annuler'),
+            ),
+            // Grisé pendant le blocage anti double-clic
+            ListenableBuilder(
+              listenable: cooldown,
+              builder: (context, _) => TextButton(
+                onPressed: cooldown.isBlocked ? null : () => cooldown.run(submit),
+                child: const Text('Créer'),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// « Calendrier » : fenêtre du nom et des options de base (voir
+  /// CreateCalendarDialog), puis ouvre le calendrier créé.
+  Future<void> _createCalendar(BuildContext context) async {
+    final NavigatorState navigator = Navigator.of(context);
+    final Calendar? calendar = await CreateCalendarDialog.show(context);
+    if (calendar == null) return; // annulé
+    _showTab(_calendarsTab);
+    await _loadCalendars();
+    if (!navigator.mounted) return;
+    await navigator.push(MaterialPageRoute(
+      builder: (context) => CalendarScreen(calendar: calendar),
+    ));
+    await _loadCalendars(); // au retour
   }
 
   void _showCreateFolderDialog(BuildContext context) {
     final TextEditingController controller = TextEditingController();
+    // Anti double-clic : « Créer » bloqué 0,5 s après un clic (voir ClickCooldown)
+    final ClickCooldown cooldown = ClickCooldown();
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Nouveau dossier'),
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(hintText: 'Nom du dossier'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Annuler'),
-          ),
-          TextButton(
-            onPressed: () async {
-              if (controller.text.isNotEmpty) {
-                try {
-                  await context.read<FolderProvider>().createFolder(
-                    controller.text,
-                    null,
-                    null,
-                  );
-                  Navigator.pop(context);
-                } catch (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(e.toString())),
-                  );
-                }
-              }
-            },
-            child: Text('Créer'),
-          ),
-        ],
-      ),
-    );
-  }
+      builder: (context) {
+        Future<void> submit() async {
+          if (controller.text.isEmpty) return;
+          try {
+            await context.read<FolderProvider>().createFolder(
+              controller.text,
+              null,
+              null,
+            );
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            _showTab(_foldersTab);
+          } catch (e) {
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(e.toString())),
+            );
+          }
+        }
 
-  void _showRenameDialog(BuildContext context, Folder folder) {
-    final TextEditingController controller = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Renommer'),
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(hintText: 'Nom du dossier'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Annuler'),
-          ),
-          TextButton(
-            onPressed: () async {
-              if (controller.text.isNotEmpty) {
-                try {
-                  await context.read<FolderProvider>().changeFolder(
-                    folder.id,
-                    controller.text,
-                    folder.parentFolder,
-                  );
-                  Navigator.pop(context);
-                } catch (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(e.toString())),
-                  );
-                }
-              }
-            },
-            child: Text('Renommer'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showMoveDialog(BuildContext context, Folder folder) async {
-    List<Folder> allFolders = await context.read<FolderProvider>().getAllFolders();
-    List<Map<String, dynamic>> tree = _buildFolderTree(allFolders, null, 0, folder.id);
-    String? selectedId = folder.parentFolder;
-
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: Text('Déplacer vers...'),
-          content: SizedBox(
-            width: 300,
-            height: 400,
-            child: ListView(
-              children: [
-                ListTile(
-                  leading: Icon(Icons.home),
-                  title: Text('Bureau'),
-                  selected: selectedId == null,
-                  onTap: () => setState(() => selectedId = null),
-                ),
-                ...tree.map((item) {
-                  Folder f = item['folder'];
-                  int depth = item['depth'];
-                  return ListTile(
-                    contentPadding: EdgeInsets.only(left: 16.0 + depth * 20),
-                    leading: Icon(Icons.folder),
-                    title: Text(f.name),
-                    selected: selectedId == f.id,
-                    onTap: () => setState(() => selectedId = f.id),
-                  );
-                }),
-              ],
-            ),
+        return FramedDialog(
+          title: Text('Nouveau dossier'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: InputDecoration(hintText: 'Nom du dossier'),
+            onSubmitted: (_) => cooldown.run(submit), // touche Entrée
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
               child: Text('Annuler'),
             ),
-            TextButton(
-              onPressed: () async {
-                try {
-                  await context.read<FolderProvider>().changeFolder(
-                    folder.id,
-                    null,
-                    selectedId,
-                  );
-                  Navigator.pop(context);
-                } catch (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(e.toString())),
-                  );
-                }
-              },
-              child: Text('Déplacer'),
+            // Grisé pendant le blocage anti double-clic
+            ListenableBuilder(
+              listenable: cooldown,
+              builder: (context, _) => TextButton(
+                onPressed: cooldown.isBlocked ? null : () => cooldown.run(submit),
+                child: Text('Créer'),
+              ),
             ),
           ],
-        ),
-      ),
+        );
+      },
     );
-  }
-
-  void _showDeleteDialog(BuildContext context, Folder folder) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Si vous supprimer ce dossier, tout son contenu le sera également.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Annuler'),
-          ),
-          TextButton(
-            onPressed: () async {
-              try {
-                await context.read<FolderProvider>().deleteFolder(
-                  folder.id,
-                  folder.parentFolder,
-                );
-                Navigator.pop(context);
-              } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(e.toString())),
-                );
-              }
-            },
-            child: Text('Supprimer'),
-          ),
-        ],
-      ),
-    );
-  }
-
-
-  void createTemplateDialog(BuildContext dialogContext){
-
-
-    showDialog(context: dialogContext, 
-    builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setState) => AlertDialog(
-          content: SizedBox(
-            width: 400,
-            child: Column(
-
-
-            )
-          )
-        )
-      )
-    );
-  }
-
-  //////////////////////////////////////////////////////
-  //                   UTILITAIRES                    //
-  //////////////////////////////////////////////////////
-
-  /// Construit récursivement l'arbre de dossiers pour le dialogue de déplacement.
-  /// excludeId : le dossier qu'on déplace (ne doit pas apparaître comme destination).
-  List<Map<String, dynamic>> _buildFolderTree(
-      List<Folder> allFolders, String? parentId, int depth, String excludeId) {
-    List<Map<String, dynamic>> result = [];
-    for (Folder folder in allFolders) {
-      if (folder.parentFolder == parentId && folder.id != excludeId) {
-        print('${folder.name} - depth: $depth - parent: ${folder.parentFolder}');
-        result.add({'folder': folder, 'depth': depth});
-        result.addAll(_buildFolderTree(allFolders, folder.id, depth + 1, excludeId));
-      }
-    }
-    return result;
   }
 
   @override

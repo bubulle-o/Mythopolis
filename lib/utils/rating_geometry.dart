@@ -111,16 +111,46 @@ class RatingGeometry {
   }) {
     if (layout == RatingLayout.circle) {
       if (count == 1) return icon;
-      // Deux centres voisins sont séparés d'une corde 2R·sin(π/n). On veut
-      // qu'elle dépasse la diagonale de l'icône : ainsi, quelle que soit
-      // leur position sur le cercle, deux icônes ne peuvent pas se toucher.
-      final double diagonal = math.sqrt(icon.width * icon.width + icon.height * icon.height);
-      final double radius = diagonal / (2 * math.sin(math.pi / count));
+      final double radius = _minCircleRadius(count, icon);
       final double diameter = 2 * radius + math.max(icon.width, icon.height);
       return Size(diameter, diameter);
     }
     final (int perRow, int rows) = rowsShape(count, _rowCountFor(layout, rowCount));
     return Size(perRow * icon.width, rows * icon.height);
+  }
+
+  /// Plus petit rayon du cercle des centres pour que [count] icônes (aux
+  /// places de [_circleCenters]) ne se superposent pas — calcul EXACT, les
+  /// icônes peuvent se toucher.
+  ///
+  /// Deux icônes (rectangles droits w × h) ne se superposent pas si leurs
+  /// centres sont écartés d'au moins w à l'horizontale (dx ≥ w) OU d'au
+  /// moins h à la verticale (dy ≥ h).
+  /// Pour un cercle de rayon R, dx = R·ux et dy = R·uy, où (ux, uy) est
+  /// l'écart sur un cercle de rayon 1. Il faut donc R ≥ w / ux OU
+  /// R ≥ h / uy : le plus petit des deux suffit pour cette paire.
+  /// On prend le plus exigeant sur toutes les paires (au plus 190 pour 20
+  /// icônes : instantané).
+  static double _minCircleRadius(int count, Size icon) {
+    // Places des centres sur un cercle de rayon 1 (même ordre que
+    // _circleCenters : en haut, puis sens horaire)
+    final List<Offset> unit = [
+      for (int i = 0; i < count; i++)
+        Offset.fromDirection(-math.pi / 2 + 2 * math.pi * i / count),
+    ];
+
+    double radius = 0;
+    for (int i = 0; i < count; i++) {
+      for (int j = i + 1; j < count; j++) {
+        final double ux = (unit[i].dx - unit[j].dx).abs();
+        final double uy = (unit[i].dy - unit[j].dy).abs();
+        // Écart nul sur un axe : cet axe ne peut pas les séparer
+        final double byX = ux > 1e-9 ? icon.width / ux : double.infinity;
+        final double byY = uy > 1e-9 ? icon.height / uy : double.infinity;
+        radius = math.max(radius, math.min(byX, byY));
+      }
+    }
+    return radius;
   }
 
   /// Plus grande largeur d'icône qui tient dans [frame] sans superposition.

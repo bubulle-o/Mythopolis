@@ -55,7 +55,7 @@ lib/
 ├── models/      folder.dart, note.dart
 ├── services/    database_helper.dart, folder_service.dart, note_service.dart
 ├── providers/   folder_provider.dart, note_provider.dart, settings_provider.dart
-├── screens/     home_screen, folder_screen, folder_search_delegate,
+├── screens/     home_screen, folder_screen,
 │                note_read_screen, note_edit_screen
 │   └── widgets/ quill_toolbar.dart (barre d'outils de texte, réutilisable)
 └── utils/       enum.dart (BannerAlignment, AppTheme)

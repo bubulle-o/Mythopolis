@@ -1,4 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/services/zone_order_service.dart';
+import 'dart:typed_data';
+
+import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/models/photo_zone.dart';
 import 'package:mythopolis/services/photo_zone_service.dart';
 
@@ -66,13 +70,14 @@ class PhotoZoneProvider extends ChangeNotifier {
     return id;
   }
 
-  /// Met à jour la position ou la taille d'une zone.
+  /// Met à jour la position, la taille, ou la place par rapport au fond.
   Future<void> updatePhotoZone({
     required String id,
     double? width,
     double? height,
     double? topLeftCornerX,
     double? topLeftCornerY,
+    bool? belowBackground,
   }) async {
     await _service.updatePhotoZone(
       id: id,
@@ -80,7 +85,41 @@ class PhotoZoneProvider extends ChangeNotifier {
       height: height,
       topLeftCornerX: topLeftCornerX,
       topLeftCornerY: topLeftCornerY,
+      belowBackground: belowBackground,
     );
+    await _reload();
+  }
+
+  /// Duplique la zone (décalée, au premier plan) et retourne l'ID de la copie.
+  Future<String> duplicateZone(String id) async {
+    final String newId = await ZoneOrderService()
+        .duplicate(table: 'photoZones', prefix: 'photoZone_', zoneId: id);
+    await _reload();
+    return newId;
+  }
+
+  /// Avance / recule la zone photo dans l'ordre d'empilement de son type.
+  Future<void> moveZone(String id, ZoneMove move) async {
+    await ZoneOrderService().move(table: 'photoZones', zoneId: id, move: move);
+    await _reload();
+  }
+
+  /// Met une photo (recadrée, compressée, découpée selon la forme) dans la zone.
+  Future<void> setPhoto(
+    String zoneId,
+    String sourcePath,
+    CropArea crop,
+    int targetWidth,
+    int targetHeight,
+    Uint8List shapeMask,
+  ) async {
+    await _service.setPhoto(zoneId, sourcePath, crop, targetWidth, targetHeight, shapeMask);
+    await _reload();
+  }
+
+  /// Retire la photo d'une zone.
+  Future<void> removePhoto(String zoneId) async {
+    await _service.removePhoto(zoneId);
     await _reload();
   }
 

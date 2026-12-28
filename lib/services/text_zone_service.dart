@@ -48,6 +48,8 @@ class TextZoneService {
       id: id,
       parentPage: parentPage,
       content: content,
+      // Zone de texte : le placeholder (avec son design) est gardé à part
+      placeholder: isLocked ? null : content,
       width: width,
       height: height,
       topLeftCornerX: topLeftCornerX,
@@ -75,12 +77,12 @@ class TextZoneService {
     final db = await DatabaseHelper().database;
     List<Map<String, Object?>> maps =
         await db.rawQuery('SELECT * FROM textZones WHERE id = ?', [id]);
-    if (maps.isEmpty) throw Exception('TextZone not found');
+    if (maps.isEmpty) throw Exception("Cette zone de texte n'existe plus.");
     return TextZone.fromMap(maps.first);
   }
 
-  /// Met à jour la position, la taille, le contenu ou l'ordre d'une zone.
-  /// Les paramètres null conservent la valeur actuelle.
+  /// Met à jour la position, la taille, le contenu, le placeholder ou
+  /// l'ordre d'une zone. Les paramètres null conservent la valeur actuelle.
   Future<void> updateTextZone({
     required String id,
     double? zOrder,
@@ -89,6 +91,7 @@ class TextZoneService {
     double? topLeftCornerX,
     double? topLeftCornerY,
     String? content,
+    String? placeholder,
   }) async {
     final db = await DatabaseHelper().database;
     TextZone textZone = await loadTextZone(id);
@@ -99,6 +102,7 @@ class TextZoneService {
     topLeftCornerX ??= textZone.topLeftCornerX;
     topLeftCornerY ??= textZone.topLeftCornerY;
     content ??= textZone.content;
+    placeholder ??= textZone.placeholder;
 
     await db.update(
       'textZones',
@@ -108,7 +112,26 @@ class TextZoneService {
         'topLeftCornerX': topLeftCornerX,
         'topLeftCornerY': topLeftCornerY,
         'content': content,
+        'placeholder': placeholder,
         'zOrder': zOrder,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// Enregistre seulement le TEXTE d'une zone (et son placeholder si
+  /// [placeholder] est donné) : une seule écriture, sans relire la zone.
+  /// Utilisé à chaque lettre tapée (voir TextZoneProvider.saveContent).
+  Future<void> saveContent(String id, String content, {String? placeholder}) async {
+    final db = await DatabaseHelper().database;
+    await db.update(
+      'textZones',
+      {
+        'content': content,
+        // Placeholder seulement s'il est donné (sinon on n'y touche pas) :
+        // « ?placeholder » = la ligne n'est ajoutée que si ce n'est pas null
+        'placeholder': ?placeholder,
       },
       where: 'id = ?',
       whereArgs: [id],

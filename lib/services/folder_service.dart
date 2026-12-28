@@ -1,5 +1,14 @@
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/file_store.dart';
+import 'package:mythopolis/services/last_modified.dart';
+import 'package:mythopolis/services/link_cleaner.dart';
+import 'package:mythopolis/services/name_check.dart';
+import 'package:mythopolis/services/note_service.dart';
+import 'package:mythopolis/services/page_service.dart';
+import 'package:mythopolis/utils/default_icon_colors.dart';
+import 'package:mythopolis/utils/icon_catalog.dart';
 import '../models/folder.dart';
+import '../models/icon_style.dart';
 
 
 //////////////////////////////////////////////////////
@@ -23,20 +32,16 @@ class FolderService {
   /// existe déjà au même emplacement.
   Future<void> createFolder(String folderName, String? parentFolder, String? iconPath) async {
     final db = await DatabaseHelper().database;
-    List<Map<String, Object?>> nameOk = [];
-    if (parentFolder == null) {
-      nameOk = await db.rawQuery('select name from folders where parentFolder is null');
-    } else {
-      nameOk = await db.rawQuery('select name from folders where parentFolder = ?', [parentFolder]);
-    }
+    // Nom nettoyé, non vide et libre à cet endroit (voir checkFreeName)
+    final String name =
+        await checkFreeName(table: 'folders', name: folderName, parentFolder: parentFolder);
 
-    if (!nameOk.any((map) => map['name'] == folderName)) {
-      String id = await _generateId();
-      Folder folder = Folder(id, folderName, parentFolder, iconPath);
-      await db.insert('folders', folder.toMap());
-    } else {
-      throw Exception('Il existe déjà un dossier du même nom à cet emplacement');
-    }
+    String id = await _generateId();
+    Folder folder = Folder(id, name, parentFolder, iconPath,
+        lastModified: LastModified.now(),
+        // Couleurs par défaut du thème actif, enregistrées pour de bon
+        iconColors: newIconColors(ObjectKind.folder, Folder.defaultIconDesign));
+    await db.insert('folders', folder.toMap());
   }
 
   /// Génère un ID unique incrémental au format "folder_00001".
@@ -44,7 +49,7 @@ class FolderService {
     final db = await DatabaseHelper().database;
     String? lastId = (await db.rawQuery('select MAX(id) from folders')).first['MAX(id)'] as String?;
     int nextId = lastId == null ? 1 : int.parse(lastId.substring(7)) + 1;
-    return "folder_" + nextId.toString().padLeft(5, '0');
+    return "folder_${nextId.toString().padLeft(5, '0')}";
   }
 
   /// Charge un dossier par son ID. Lève une exception s'il est introuvable.
@@ -52,7 +57,7 @@ class FolderService {
     final db = await DatabaseHelper().database;
     return await db.rawQuery('SELECT * FROM folders WHERE id = ?', [id]).then((maps) {
       if (maps.isNotEmpty) return Folder.fromMap(maps.first);
-      throw Exception('Folder not found');
+      throw Exception("Ce dossier n'existe plus.");
     });
   }
 
@@ -67,34 +72,105 @@ class FolderService {
   }
 
   /// Renomme ou déplace un dossier.
-  /// Lève une exception si le nouveau nom est déjà pris à la destination,
-  /// sauf si c'est le même dossier qu'on renomme (même nom = on laisse passer).
+  /// Lève une exception si le nom est vide ou déjà pris à la destination
+  /// par UN AUTRE dossier (voir checkFreeName). Déplacer un dossier là où
+  /// un autre porte déjà son nom est donc refusé.
+  /// [newName] null : le nom ne change pas.
+  /// [newParent] : le dossier parent VOULU, toujours donné en entier ;
+  /// null = la RACINE (« Bureau »). Pour un simple renommage, on passe donc
+  /// le parent actuel. (Avant, null voulait dire « garder le parent
+  /// actuel » : déplacer un dossier vers « Bureau » ne faisait rien.)
   Future<void> changeFolder(String id, String? newName, String? newParent) async {
     final db = await DatabaseHelper().database;
     Folder folder = await loadFolder(id);
-    newName ??= folder.name;
-    newParent ??= folder.parentFolder;
+    final String name = await checkFreeName(
+      table: 'folders',
+      name: newName ?? folder.name,
+      parentFolder: newParent,
+      exceptId: id,
+    );
 
-    List<Map<String, Object?>> nameOk = newParent == null
-        ? await db.rawQuery('select name from folders where parentFolder is null')
-        : await db.rawQuery('select name from folders where parentFolder = ?', [newParent]);
+    await db.update(
+      'folders',
+      // Renommage / déplacement = modification du dossier
+      {'name': name, 'parentFolder': newParent, 'lastModified': LastModified.now()},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
 
-    if (!nameOk.any((map) => map['name'] == newName) || newName == folder.name) {
-      await db.update(
-        'folders',
-        {'name': newName, 'parentFolder': newParent},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
-    } else {
-      throw Exception('Il existe déjà un fichier du même nom à cet emplacement');
-    }
+  /// Change l'apparence de l'icône d'un dossier (design + couleurs).
+  /// (Ne compte pas comme une modification pour le tri.)
+  Future<void> setIconStyle(String id, IconStyle style) async {
+    final db = await DatabaseHelper().database;
+    await db.update(
+      'folders',
+      {'iconDesign': style.design, 'iconColors': IconStyle.encodeColors(style.colors)},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   /// Supprime un dossier (et son contenu en cascade grâce à la FK SQLite).
+  /// Supprime un dossier et TOUT ce qu'il contient (sous-dossiers, notes,
+  /// fiches, pages, zones : cascade en base), ainsi que leurs fichiers.
+  ///
+  /// La cascade efface les lignes mais pas les fichiers : on relève donc
+  /// d'abord leurs chemins, on supprime, puis on libère les images des
+  /// notes (bannières, images du texte), les fonds / photos des fiches et
+  /// les images des cartes (supprimés s'ils ne servent plus ailleurs :
+  /// stockage partagé).
   Future<void> deleteFolder(String id) async {
     final db = await DatabaseHelper().database;
+
+    // Le dossier et tous ses sous-dossiers, à n'importe quelle profondeur
+    // (requête récursive : on part du dossier, puis on ajoute les enfants
+    // des dossiers déjà trouvés, jusqu'à ne plus rien trouver).
+    const String tree = '''
+      WITH RECURSIVE tree(id) AS (
+        SELECT ?
+        UNION ALL
+        SELECT f.id FROM folders f JOIN tree t ON f.parentFolder = t.id
+      )''';
+
+    // Notes du dossier : leurs bannières et les images de leur texte
+    final notes = await db.rawQuery(
+      '$tree SELECT bannerPath, bannerOriginalPath, content FROM notes '
+      'WHERE parentFolder IN (SELECT id FROM tree)',
+      [id],
+    );
+    final List<String> noteFiles = [
+      for (final row in notes)
+        ...NoteService.filesOf(
+          bannerPath: row['bannerPath'] as String?,
+          bannerOriginalPath: row['bannerOriginalPath'] as String?,
+          content: row['content'] as String?,
+        ),
+    ];
+    final sheetPages = await db.rawQuery(
+      '$tree SELECT p.id FROM pages p JOIN sheets s ON p.parentSheet = s.id '
+      'WHERE s.parentFolder IN (SELECT id FROM tree)',
+      [id],
+    );
+    // Images des cartes du dossier (leurs pins partent avec elles)
+    final maps = await db.rawQuery(
+      '$tree SELECT imagePath FROM maps WHERE parentFolder IN (SELECT id FROM tree)',
+      [id],
+    );
+    final List<String> files = [
+      ...await PageService()
+          .filesOfPages(sheetPages.map((row) => row['id'] as String).toList()),
+      ...maps.map((row) => row['imagePath'] as String),
+    ];
+
     await db.delete('folders', where: 'id = ?', whereArgs: [id]);
+
+    // Liens vers le dossier ou son contenu (tout est supprimé) → texte
+    await LinkCleaner.removeDeadLinks();
+
+    // Tout est partagé : chaque fichier n'est effacé que s'il ne sert plus
+    // (vérifiés tous ensemble, en une lecture de la base)
+    await FileStore.releaseAllIfUnused([...noteFiles, ...files]);
   }
 
 
@@ -106,16 +182,6 @@ class FolderService {
   Future<List<Folder>> getAllFolders() async {
     final db = await DatabaseHelper().database;
     List<Map<String, Object?>> maps = await db.rawQuery('SELECT * FROM folders');
-    return maps.map((data) => Folder.fromMap(data)).toList();
-  }
-
-  /// Recherche des dossiers par nom (LIKE) dans un dossier donné.
-  /// Si folder est null, cherche à la racine.
-  Future<List<Folder>> searchFolder(String query, Folder? folder) async {
-    final db = await DatabaseHelper().database;
-    List<Map<String, Object?>> maps = folder == null
-        ? await db.rawQuery('SELECT * FROM folders WHERE name LIKE ? AND parentFolder IS null', ['%$query%'])
-        : await db.rawQuery('SELECT * FROM folders WHERE name LIKE ? AND parentFolder = ?', ['%$query%', folder.id]);
     return maps.map((data) => Folder.fromMap(data)).toList();
   }
 }

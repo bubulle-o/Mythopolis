@@ -1,0 +1,285 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/models/calendar.dart';
+import 'package:mythopolis/models/calendar_event.dart';
+import 'package:mythopolis/screens/widgets/calendar_date_fields.dart';
+import 'package:mythopolis/utils/calendar_math.dart';
+
+
+//////////////////////////////////////////////////////
+//               RÉPÉTITION EN COURS DE CHOIX       //
+//////////////////////////////////////////////////////
+
+/// Les choix du menu « Répétition ».
+enum RepeatChoice {
+  never('Jamais'),
+  week('Chaque semaine'),
+  month('Chaque mois'),
+  year('Chaque année'),
+  custom('Personnalisé…');
+
+  final String label;
+  const RepeatChoice(this.label);
+}
+
+/// Les choix du menu « Fin de la répétition ».
+enum RepeatEnd {
+  never('Jamais'),
+  date('À une date'),
+  count('Après un nombre de fois');
+
+  final String label;
+  const RepeatEnd(this.label);
+}
+
+/// Ce qui est écrit dans les champs de la répétition, pendant qu'on les
+/// remplit (voir EventRepeatFields). [result] en fait une vraie répétition.
+class RepeatDraft {
+  RepeatChoice choice = RepeatChoice.never;
+
+  /// « Personnalisé » : tous les [every] [customUnit].
+  RepeatUnit customUnit = RepeatUnit.day;
+  int every = 1;
+
+  /// Jours de la semaine cochés en plus de celui du début.
+  Set<int> weekdays = {};
+
+  RepeatEnd end = RepeatEnd.never;
+  CalendarDate? until;
+  int count = 10;
+
+  /// Part de la répétition [repeat] (null : jamais).
+  RepeatDraft(EventRepeat? repeat) {
+    if (repeat == null) return;
+    customUnit = repeat.unit;
+    every = repeat.every;
+    weekdays = {...repeat.weekdays};
+    choice = every > 1
+        ? RepeatChoice.custom
+        : switch (repeat.unit) {
+            RepeatUnit.day => RepeatChoice.custom,
+            RepeatUnit.week => RepeatChoice.week,
+            RepeatUnit.month => RepeatChoice.month,
+            RepeatUnit.year => RepeatChoice.year,
+          };
+    if (repeat.until != null) {
+      end = RepeatEnd.date;
+      until = repeat.until;
+    } else if (repeat.count != null) {
+      end = RepeatEnd.count;
+      count = repeat.count!;
+    }
+  }
+
+  /// Des jours, des semaines… (null : pas de répétition).
+  RepeatUnit? get unit => switch (choice) {
+        RepeatChoice.never => null,
+        RepeatChoice.week => RepeatUnit.week,
+        RepeatChoice.month => RepeatUnit.month,
+        RepeatChoice.year => RepeatUnit.year,
+        RepeatChoice.custom => customUnit,
+      };
+
+  /// L'évènement commence maintenant un jour hors mois : il ne peut plus se
+  /// répéter par semaine ou par mois, on passe à l'année.
+  void leaveMonths() {
+    if (choice == RepeatChoice.week || choice == RepeatChoice.month) choice = RepeatChoice.year;
+    if (customUnit == RepeatUnit.week || customUnit == RepeatUnit.month) {
+      customUnit = RepeatUnit.year;
+    }
+  }
+
+  /// Ce qui ne va pas, si l'évènement commence le jour [startDay] (null :
+  /// rien).
+  String? problem(CalendarMath calendarMath, int startDay) {
+    if (unit == null) return null;
+    if (choice == RepeatChoice.custom && every < 1) return 'La répétition va de 1 à 99.';
+    if (end == RepeatEnd.count && count < 1) return 'Il faut au moins une fois.';
+    if (end == RepeatEnd.date) {
+      if (until == null) return "La date de fin de la répétition n'existe pas.";
+      if (calendarMath.dayNumberOfDate(until!) < startDay) {
+        return 'La répétition finit avant le début.';
+      }
+    }
+    return null;
+  }
+
+  /// La répétition choisie (null : jamais).
+  EventRepeat? get result => unit == null
+      ? null
+      : EventRepeat(
+          unit: unit!,
+          every: choice == RepeatChoice.custom ? every : 1,
+          weekdays: unit == RepeatUnit.week ? weekdays : const {},
+          until: end == RepeatEnd.date ? until : null,
+          count: end == RepeatEnd.count ? count : null,
+        );
+}
+
+
+//////////////////////////////////////////////////////
+//               CHAMPS DE LA RÉPÉTITION            //
+//////////////////////////////////////////////////////
+
+/// La ligne « Répétition » de la fenêtre d'un évènement. Tant qu'elle est
+/// sur « Jamais », rien d'autre n'est montré ; sinon : les jours (pour les
+/// semaines), et la fin.
+class EventRepeatFields extends StatelessWidget {
+  final CalendarMath calendarMath;
+
+  /// Rempli directement par les champs ; [onChanged] prévient la fenêtre.
+  final RepeatDraft draft;
+  final VoidCallback onChanged;
+
+  /// Numéro du jour où commence l'évènement.
+  final int startDay;
+
+  const EventRepeatFields({
+    super.key,
+    required this.calendarMath,
+    required this.draft,
+    required this.startDay,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // Un jour hors mois n'a ni semaine ni mois
+    final bool inMonth = calendarMath.dateOf(startDay).entry.isMonth;
+    final String? problem = draft.problem(calendarMath, startDay);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildLine('Répétition', [
+          _buildMenu(
+            value: draft.choice,
+            choices: {
+              for (final RepeatChoice choice in RepeatChoice.values)
+                if (inMonth || (choice != RepeatChoice.week && choice != RepeatChoice.month))
+                  choice: choice.label,
+            },
+            onPicked: (choice) => draft.choice = choice,
+          ),
+          // Personnalisé : « tous les [2] [mois] »
+          if (draft.choice == RepeatChoice.custom) ...[
+            Text(draft.customUnit == RepeatUnit.week || draft.customUnit == RepeatUnit.year
+                ? 'toutes les'
+                : 'tous les'),
+            _buildNumber(draft.every, 2, (value) => draft.every = value),
+            _buildMenu(
+              value: draft.customUnit,
+              choices: {
+                RepeatUnit.day: 'jours',
+                if (inMonth) RepeatUnit.week: 'semaines',
+                if (inMonth) RepeatUnit.month: 'mois',
+                RepeatUnit.year: 'années',
+              },
+              onPicked: (unit) => draft.customUnit = unit,
+            ),
+          ],
+        ]),
+        if (draft.unit == RepeatUnit.week) _buildWeekdays(),
+        if (draft.unit != null) ...[
+          _buildLine('Fin de la répétition', [
+            _buildMenu(
+              value: draft.end,
+              choices: {for (final RepeatEnd end in RepeatEnd.values) end: end.label},
+              onPicked: (end) {
+                draft.end = end;
+                // Une date de départ : le début de l'évènement
+                if (end == RepeatEnd.date) draft.until ??= calendarMath.dateAt(startDay);
+              },
+            ),
+            if (draft.end == RepeatEnd.count) ...[
+              _buildNumber(draft.count, 3, (value) => draft.count = value),
+              const Text('fois'),
+            ],
+          ]),
+          if (draft.end == RepeatEnd.date)
+            CalendarDateFields(
+              calendarMath: calendarMath,
+              initial: draft.until,
+              withOutsideDays: true,
+              onChanged: (date) {
+                draft.until = date;
+                onChanged();
+              },
+            ),
+        ],
+        if (problem != null)
+          Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      ],
+    );
+  }
+
+  /// Un titre puis ses champs, à la ligne si l'écran est étroit.
+  Widget _buildLine(String label, List<Widget> fields) => Wrap(
+        spacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [Text(label), ...fields],
+      );
+
+  /// Un menu : les valeurs possibles et leur texte.
+  Widget _buildMenu<T>({
+    required T value,
+    required Map<T, String> choices,
+    required ValueChanged<T> onPicked,
+  }) {
+    return DropdownButton<T>(
+      value: value,
+      items: [
+        for (final MapEntry(:key, value: label) in choices.entries)
+          DropdownMenuItem(value: key, child: Text(label)),
+      ],
+      onChanged: (picked) {
+        onPicked(picked as T);
+        onChanged();
+      },
+    );
+  }
+
+  /// Un champ de nombre, de [digits] chiffres au plus (vide : 0, refusé par
+  /// RepeatDraft.problem).
+  Widget _buildNumber(int value, int digits, ValueChanged<int> onTyped) => SizedBox(
+        width: 48,
+        child: TextFormField(
+          initialValue: '$value',
+          textAlign: TextAlign.center,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(digits),
+          ],
+          onChanged: (text) {
+            onTyped(int.tryParse(text) ?? 0);
+            onChanged();
+          },
+        ),
+      );
+
+  /// Les jours de la semaine, à cocher. Celui du début l'est toujours.
+  Widget _buildWeekdays() {
+    final int? startWeekday = calendarMath.weekOf(startDay).weekday;
+    final List<CalendarWeekday> weekdays = calendarMath.settings.weekdays;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (int i = 0; i < weekdays.length; i++)
+            FilterChip(
+              label: Text(weekdays[i].name),
+              selected: i == startWeekday || draft.weekdays.contains(i),
+              onSelected: i == startWeekday
+                  ? null // grisé : c'est le jour du début
+                  : (checked) {
+                      checked ? draft.weekdays.add(i) : draft.weekdays.remove(i);
+                      onChanged();
+                    },
+            ),
+        ],
+      ),
+    );
+  }
+}

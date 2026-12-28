@@ -1,0 +1,193 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/models/folder.dart';
+import 'package:mythopolis/models/map_model.dart';
+import 'package:mythopolis/models/note.dart';
+import 'package:mythopolis/models/rubric.dart';
+import 'package:mythopolis/models/sheet.dart';
+import 'package:mythopolis/providers/folder_provider.dart';
+import 'package:mythopolis/providers/note_provider.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/screens/widgets/object_icons.dart';
+import 'package:mythopolis/services/map_service.dart';
+import 'package:mythopolis/services/rubric_service.dart';
+import 'package:mythopolis/services/sheet_service.dart';
+import 'package:provider/provider.dart';
+
+
+//////////////////////////////////////////////////////
+//        TOUS LES OBJETS RANGÉS DANS L'APPLI       //
+//////////////////////////////////////////////////////
+
+/// Un objet de l'arborescence : son ID, son nom, sa profondeur (0 = à
+/// l'accueil), et l'objet lui-même ([item] : Note, Folder, Sheet…), pour
+/// son icône.
+typedef ObjectNode = ({String id, String name, int depth, Object item});
+
+/// Tous les dossiers, notes, fiches, rubriques et cartes, dans l'ordre de
+/// l'arborescence : le contenu d'un dossier est juste après lui.
+Future<List<ObjectNode>> loadObjectTree(BuildContext context) async {
+  // Providers lus AVANT les attentes (le contexte peut changer pendant)
+  final folderProvider = context.read<FolderProvider>();
+  final noteProvider = context.read<NoteProvider>();
+
+  final List<Folder> folders = await folderProvider.getAllFolders();
+  final List<Note> notes = await noteProvider.getAllNotes();
+  final List<Sheet> sheets = await SheetService().getAllSheets();
+  final List<MapModel> maps = await MapService().getAllMaps();
+  final List<Rubric> rubrics = await RubricService().getAllRubrics();
+
+  final List<ObjectNode> result = [];
+
+  /// Ajoute le contenu du dossier [parentId] (null = l'accueil), puis celui
+  /// de ses sous-dossiers.
+  void addContentOf(String? parentId, int depth) {
+    for (final Note note in notes) {
+      if (note.parentFolder == parentId) {
+        result.add((id: note.id, name: note.name, depth: depth, item: note));
+      }
+    }
+    for (final Sheet sheet in sheets) {
+      if (sheet.parentFolder == parentId) {
+        result.add((id: sheet.id, name: sheet.name, depth: depth, item: sheet));
+      }
+    }
+    for (final Rubric rubric in rubrics) {
+      if (rubric.parentFolder == parentId) {
+        result.add((id: rubric.id, name: rubric.name, depth: depth, item: rubric));
+      }
+    }
+    for (final MapModel map in maps) {
+      if (map.parentFolder == parentId) {
+        result.add((id: map.id, name: map.name, depth: depth, item: map));
+      }
+    }
+    for (final Folder folder in folders) {
+      if (folder.parentFolder == parentId) {
+        result.add((id: folder.id, name: folder.name, depth: depth, item: folder));
+        addContentOf(folder.id, depth + 1);
+      }
+    }
+  }
+
+  addContentOf(null, 0);
+  return result;
+}
+
+/// La liste cliquable de l'arborescence : icône, nom, décalés selon la
+/// profondeur. [selectedId] : l'objet choisi (vide = aucun).
+class ObjectTreeList extends StatelessWidget {
+  final List<ObjectNode> tree;
+  final String selectedId;
+  final ValueChanged<ObjectNode> onTap;
+
+  const ObjectTreeList({
+    super.key,
+    required this.tree,
+    required this.selectedId,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      children: [
+        for (final ObjectNode node in tree)
+          ListTile(
+            contentPadding: EdgeInsets.only(left: 16.0 + node.depth * 20),
+            // Dossiers, fiches, cartes : leur icône coloriée
+            leading: objectIconOf(node.item),
+            title: Text(node.name),
+            selected: selectedId == node.id,
+            onTap: () => onTap(node),
+          ),
+      ],
+    );
+  }
+}
+
+
+//////////////////////////////////////////////////////
+//            FENÊTRE « CHOISIR UN OBJET »          //
+//////////////////////////////////////////////////////
+
+/// Fenêtre pour choisir un objet de [tree] ; un clic le choisit et ferme.
+/// Retourne null si on annule.
+Future<ObjectNode?> showObjectPicker(
+  BuildContext context, {
+  required String title,
+  required List<ObjectNode> tree,
+}) {
+  return showDialog<ObjectNode>(
+    context: context,
+    builder: (dialogContext) => FramedDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: 300,
+        height: 400,
+        child: tree.isEmpty
+            ? const Center(child: Text("Aucun objet pour l'instant."))
+            : ObjectTreeList(
+                tree: tree,
+                selectedId: '',
+                onTap: (node) => Navigator.pop(dialogContext, node),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Annuler'),
+        ),
+      ],
+    ),
+  );
+}
+
+
+//////////////////////////////////////////////////////
+//                OBJET EN PASTILLE                 //
+//////////////////////////////////////////////////////
+
+/// Un objet en petit : son icône et son nom, dans une pastille. Un clic
+/// appelle [onTap] ; la croix (si [onRemove] est donné) l'enlève.
+class ObjectPill extends StatelessWidget {
+  final ObjectNode node;
+  final VoidCallback? onTap;
+  final VoidCallback? onRemove;
+
+  const ObjectPill({super.key, required this.node, this.onTap, this.onRemove});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: MenuLook.text(context).withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              objectIconOf(node.item, size: 20),
+              const SizedBox(width: 6),
+              Flexible(child: Text(node.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (onRemove != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: InkWell(
+                    onTap: onRemove,
+                    customBorder: const CircleBorder(),
+                    child: const Tooltip(
+                      message: 'Enlever',
+                      child: Icon(Icons.close, size: 16),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

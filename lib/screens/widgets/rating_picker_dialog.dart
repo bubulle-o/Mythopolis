@@ -1,8 +1,9 @@
-import 'dart:io';
-
-import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/graphism_manager.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/models/rating.dart';
+import 'package:mythopolis/models/rating_zone.dart';
+import 'package:mythopolis/screens/widgets/rating_zone_widget.dart';
 import 'package:mythopolis/services/rating_service.dart';
 import 'package:mythopolis/utils/rating_images.dart';
 
@@ -12,7 +13,7 @@ import 'package:mythopolis/utils/rating_images.dart';
 //////////////////////////////////////////////////////
 
 /// Menu de choix d'une jauge, en deux étapes :
-/// 1. le TYPE (aperçu plein + vide + nom), ou « Nouvelle jauge » ;
+/// 1. le TYPE (aperçu vide + plein + nom), ou « + » (nouvelle jauge) ;
 /// 2. la COULEUR (sautée s'il n'y en a qu'une, ex. jauge personnalisée).
 /// Le jaune est la couleur par défaut : aperçu du type et premier choix.
 /// Retourne l'ID de la jauge choisie (Rating.id), ou null si annulé.
@@ -70,7 +71,7 @@ class _RatingPickerDialogState extends State<RatingPickerDialog> {
   Widget build(BuildContext context) {
     final String? type = _selectedType;
 
-    return AlertDialog(
+    return FramedDialog(
       title: Row(
         children: [
           // Étape 2 : flèche pour revenir au choix du type
@@ -102,12 +103,6 @@ class _RatingPickerDialogState extends State<RatingPickerDialog> {
         ),
       ),
       actions: [
-        if (type == null)
-          TextButton.icon(
-            icon: const Icon(Icons.add),
-            label: const Text('Nouvelle jauge'),
-            onPressed: _createCustomRating,
-          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Annuler'),
@@ -116,15 +111,25 @@ class _RatingPickerDialogState extends State<RatingPickerDialog> {
     );
   }
 
-  /// Étape 1 : un aperçu par type (couleur par défaut, plein + vide).
+  /// Étape 1 : la case « + » (nouvelle jauge), puis un aperçu par type
+  /// (couleurs par défaut, vide + plein).
   Widget _buildTypeGrid(Map<String, List<Rating>> byType) {
-    if (byType.isEmpty) return const Center(child: Text('Aucune jauge'));
     final List<String> types = byType.keys.toList();
 
     return _grid(
-      itemCount: types.length,
+      itemCount: types.length + 1,
       itemBuilder: (index) {
-        final String type = types[index];
+        // 1re case : « + »
+        if (index == 0) {
+          return Card(
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: _createCustomRating,
+              child: const Center(child: Icon(Icons.add, size: 40)),
+            ),
+          );
+        }
+        final String type = types[index - 1];
         final List<Rating> colors = byType[type]!;
         return _RatingTile(
           rating: colors.first, // jaune si disponible (tri plus haut)
@@ -151,7 +156,7 @@ class _RatingPickerDialogState extends State<RatingPickerDialog> {
         final Rating rating = colors[index];
         return _RatingTile(
           rating: rating,
-          label: rating.color ?? rating.name,
+          label: rating.color ?? (rating.isTintable ? 'à colorier' : rating.name),
           showEmpty: false,
           onTap: () => Navigator.pop(context, rating.id),
         );
@@ -173,12 +178,9 @@ class _RatingPickerDialogState extends State<RatingPickerDialog> {
     );
   }
 
-  /// « Nouvelle jauge » : crée une jauge personnalisée et la choisit.
+  /// « + » : crée une jauge (voir showRatingCreator) et la choisit.
   Future<void> _createCustomRating() async {
-    final String? id = await showDialog<String>(
-      context: context,
-      builder: (context) => const _CustomRatingDialog(),
-    );
+    final String? id = await showRatingCreator(context);
     if (id != null && mounted) Navigator.pop(context, id);
   }
 }
@@ -188,7 +190,7 @@ class _RatingPickerDialogState extends State<RatingPickerDialog> {
 //                CASE D'UNE JAUGE                  //
 //////////////////////////////////////////////////////
 
-/// Case cliquable : image pleine (+ vide si [showEmpty]) et un nom.
+/// Case cliquable : image vide si [showEmpty], image pleine, et un nom.
 class _RatingTile extends StatelessWidget {
   final Rating rating;
   final String label;
@@ -218,14 +220,25 @@ class _RatingTile extends StatelessWidget {
                   builder: (context, snapshot) {
                     if (!snapshot.hasData) return const SizedBox.shrink();
                     final images = snapshot.data!;
+                    // Jauge à colorier : aperçu avec les couleurs par défaut
+                    Widget icon(bool filled) => RatingIcon(
+                          images: images,
+                          filled: filled,
+                          fillColor: const Color(RatingZone.defaultFillColor),
+                          outlineColor: const Color(RatingZone.defaultOutlineColor),
+                          emptyColor: const Color(RatingZone.defaultEmptyColor),
+                          fit: BoxFit.contain,
+                        );
+                    // L'icône vide, puis la pleine (fond + contour
+                    // superposés, voir RatingIcon)
                     return Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Flexible(child: Image.memory(images.full, fit: BoxFit.contain)),
                         if (showEmpty) ...[
+                          Flexible(child: icon(false)),
                           const SizedBox(width: 4),
-                          Flexible(child: Image.memory(images.empty, fit: BoxFit.contain)),
                         ],
+                        Flexible(child: icon(true)),
                       ],
                     );
                   },
@@ -241,134 +254,3 @@ class _RatingTile extends StatelessWidget {
   }
 }
 
-
-//////////////////////////////////////////////////////
-//             NOUVELLE JAUGE PERSONNALISÉE         //
-//////////////////////////////////////////////////////
-
-/// Nom + image pleine + image vide → jauge personnalisée (une couleur).
-/// Retourne l'ID de la jauge créée, ou null si annulé.
-class _CustomRatingDialog extends StatefulWidget {
-  const _CustomRatingDialog();
-
-  @override
-  State<_CustomRatingDialog> createState() => _CustomRatingDialogState();
-}
-
-class _CustomRatingDialogState extends State<_CustomRatingDialog> {
-  final TextEditingController _nameController = TextEditingController();
-  String? _fullPath;
-  String? _emptyPath;
-  String? _error;
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    super.dispose();
-  }
-
-  /// Tout est rempli : le bouton Créer devient actif.
-  bool get _isComplete =>
-      _nameController.text.trim().isNotEmpty && _fullPath != null && _emptyPath != null;
-
-  /// Choix d'une image sur l'ordinateur.
-  Future<String?> _pickImage() async {
-    final XFile? file = await ImagePicker().pickImage(source: ImageSource.gallery);
-    return file?.path;
-  }
-
-  Future<void> _create() async {
-    try {
-      final String id = await RatingService()
-          .addCustomRating(_nameController.text, _fullPath!, _emptyPath!);
-      if (mounted) Navigator.pop(context, id);
-    } catch (e) {
-      // Ex. nom déjà utilisé : affiché dans la fenêtre
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Nouvelle jauge'),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _nameController,
-              decoration: const InputDecoration(hintText: 'Nom de la jauge'),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildImageChoice(
-                    label: 'Image pleine',
-                    path: _fullPath,
-                    onPick: () async {
-                      final path = await _pickImage();
-                      if (path != null) setState(() => _fullPath = path);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildImageChoice(
-                    label: 'Image vide',
-                    path: _emptyPath,
-                    onPick: () async {
-                      final path = await _pickImage();
-                      if (path != null) setState(() => _emptyPath = path);
-                    },
-                  ),
-                ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Annuler'),
-        ),
-        FilledButton(
-          onPressed: _isComplete ? _create : null,
-          child: const Text('Créer'),
-        ),
-      ],
-    );
-  }
-
-  /// Aperçu de l'image choisie (ou cadre vide) + bouton pour la choisir.
-  Widget _buildImageChoice({
-    required String label,
-    required String? path,
-    required VoidCallback onPick,
-  }) {
-    return Column(
-      children: [
-        Container(
-          height: 80,
-          width: double.infinity,
-          decoration: BoxDecoration(
-            border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-          ),
-          child: path == null
-              ? const Icon(Icons.image_outlined)
-              : Image.file(File(path), fit: BoxFit.contain),
-        ),
-        const SizedBox(height: 6),
-        OutlinedButton(onPressed: onPick, child: Text(label)),
-      ],
-    );
-  }
-}

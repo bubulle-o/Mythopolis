@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/services/zone_order_service.dart';
 import 'package:mythopolis/models/text_zone.dart';
 import 'package:mythopolis/services/text_zone_service.dart';
 
@@ -77,6 +78,7 @@ class TextZoneProvider extends ChangeNotifier {
     double? topLeftCornerX,
     double? topLeftCornerY,
     String? content,
+    String? placeholder,
   }) async {
     await _service.updateTextZone(
       id: id,
@@ -86,8 +88,44 @@ class TextZoneProvider extends ChangeNotifier {
       topLeftCornerX: topLeftCornerX,
       topLeftCornerY: topLeftCornerY,
       content: content,
+      placeholder: placeholder,
     );
 
+    await _reload();
+  }
+
+  /// Enregistre le TEXTE d'une zone (et son placeholder si donné), à
+  /// chaque lettre tapée, SANS recharger les zones ni redessiner la page :
+  /// - la zone en mémoire est mise à jour tout de suite (sinon un dessin
+  ///   ultérieur croirait le texte modifié ailleurs et le remplacerait par
+  ///   l'ancien) ;
+  /// - puis une seule écriture en base, pour cette zone seulement.
+  /// Pas de notifyListeners : c'est le controller de la zone qui affiche
+  /// déjà le texte tapé.
+  Future<void> saveContent({
+    required String id,
+    required String content,
+    String? placeholder,
+  }) async {
+    for (final TextZone zone in _textZones) {
+      if (zone.id != id) continue;
+      zone.content = content;
+      if (placeholder != null) zone.placeholder = placeholder;
+    }
+    await _service.saveContent(id, content, placeholder: placeholder);
+  }
+
+  /// Duplique la zone (décalée, au premier plan) et retourne l'ID de la copie.
+  Future<String> duplicateZone(String id) async {
+    final String newId = await ZoneOrderService()
+        .duplicate(table: 'textZones', prefix: 'textZone_', zoneId: id);
+    await _reload();
+    return newId;
+  }
+
+  /// Avance / recule la zone de texte dans l'ordre d'empilement de son type.
+  Future<void> moveZone(String id, ZoneMove move) async {
+    await ZoneOrderService().move(table: 'textZones', zoneId: id, move: move);
     await _reload();
   }
 

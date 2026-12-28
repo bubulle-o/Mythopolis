@@ -1,14 +1,13 @@
 import 'dart:isolate';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/models/page_model.dart';
+import 'package:mythopolis/services/choice_zone_service.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/file_store.dart';
+import 'package:mythopolis/utils/image_processing.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as p;
-import 'package:image/image.dart' as img;
 import 'dart:io';
 
 class PageService {
@@ -41,7 +40,7 @@ class PageService {
     String? storedBackgroundPath;
     if (sourceBackgroundPath != null) {
       storedBackgroundPath = await _importBackground(
-        sourceBackgroundPath, id, targetWidth, targetHeight,
+        sourceBackgroundPath, targetWidth, targetHeight,
       );
     }
 
@@ -58,14 +57,14 @@ class PageService {
   }
 
   /// Recadre (si [crop] est fourni) puis redimensionne l'image source à
-  /// [targetWidth] × [targetHeight], et l'enregistre en PNG dans
-  /// `AppDocuments/backgrounds/pageId_horodatage.png`. Retourne le chemin.
+  /// [targetWidth] × [targetHeight], et l'enregistre dans le stockage
+  /// partagé (FileStore) : PNG si elle a de la transparence, JPEG sinon,
+  /// nommée d'après son empreinte. Retourne le chemin.
   ///
-  /// Nom horodaté : à chaque changement de fond le chemin est nouveau,
-  /// sinon Flutter réafficherait l'ancienne image gardée en cache.
+  /// Le nom change avec le contenu : Flutter ne réaffiche jamais une
+  /// ancienne image gardée en cache.
   Future<String> _importBackground(
     String sourcePath,
-    String pageId,
     int targetWidth,
     int targetHeight, {
     CropArea? crop,
@@ -75,28 +74,14 @@ class PageService {
     // Décodage / recadrage / redimensionnement / encodage : plusieurs
     // secondes sur une grosse photo → dans un isolate, pour ne pas figer
     // l'interface. On ne lui passe que des données simples.
-    final Uint8List? png = await Isolate.run(
-      () => _processBackground(bytes, crop, targetWidth, targetHeight),
+    final EncodedImage? image = await Isolate.run(
+      () => processImage(bytes, crop, targetWidth, targetHeight),
     );
-    if (png == null) {
+    if (image == null) {
       throw Exception("Impossible de lire l'image sélectionnée.");
     }
-
-    final Directory docsDir = await getApplicationDocumentsDirectory();
-    final Directory bgDir = Directory(p.join(docsDir.path, 'backgrounds'));
-    await bgDir.create(recursive: true);
-
-    final String fileName =
-        '${pageId}_${DateTime.now().millisecondsSinceEpoch}.png';
-    final String targetPath = p.join(bgDir.path, fileName);
-    await File(targetPath).writeAsBytes(png);
-
-    return targetPath;
+    return FileStore.save(image.bytes, FileStore.backgroundsFolder, image.extension);
   }
-
-  // ... le reste inchangé (_generateId, loadPage, changePage,
-  //     deletePage, deleteBackgroundFile, getPagesFromTemplate)
-
 
   /// Génère un ID unique incrémental au format "page_00001".
   Future<String> _generateId() async {
@@ -113,24 +98,8 @@ class PageService {
     final db = await DatabaseHelper().database;
     List<Map<String, Object?>> maps =
         await db.rawQuery('SELECT * FROM pages WHERE id = ?', [id]);
-    if (maps.isEmpty) throw Exception('Page not found');
+    if (maps.isEmpty) throw Exception("Cette page n'existe plus.");
     return PageModel.fromMap(maps.first);
-  }
-
-  /// Met à jour le fond ou la position d'une page.
-  /// Les paramètres null conservent la valeur actuelle.
-  Future<void> changePage(String id, String? backgroundPath, double? zOrder) async {
-    final db = await DatabaseHelper().database;
-    PageModel page = await loadPage(id);
-    backgroundPath ??= page.backgroundPath;
-    zOrder ??= page.zOrder;
-
-    await db.update(
-      'pages',
-      {'backgroundPath': backgroundPath, 'zOrder': zOrder},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
   }
 
   //////////////////////////////////////////////////////
@@ -139,7 +108,8 @@ class PageService {
 
   /// Remplace le fond d'une page par [sourcePath], recadrée selon [crop]
   /// (pixels de l'image originale) puis compressée à la taille du canvas.
-  /// L'ancien fichier est supprimé une fois la base à jour.
+  /// L'ancien fichier est libéré une fois la base à jour (supprimé s'il ne
+  /// sert plus à aucune page).
   Future<void> setBackground(
     String pageId,
     String sourcePath,
@@ -151,7 +121,7 @@ class PageService {
     final PageModel page = await loadPage(pageId);
 
     final String newPath = await _importBackground(
-      sourcePath, pageId, targetWidth, targetHeight,
+      sourcePath, targetWidth, targetHeight,
       crop: crop,
     );
 
@@ -163,15 +133,13 @@ class PageService {
         whereArgs: [pageId],
       );
     } catch (e) {
-      await deleteBackgroundFile(newPath); // pas de fichier orphelin
+      await FileStore.releaseIfUnused(newPath); // pas de fichier orphelin
       rethrow;
     }
-
-    await deleteBackgroundFile(page.backgroundPath);
+    await FileStore.releaseIfUnused(page.backgroundPath);
   }
 
-  /// Retire le fond d'une page (fond blanc) et supprime son fichier.
-  /// Pas via changePage : celui-ci traite null comme « ne pas changer ».
+  /// Retire le fond d'une page (fond blanc) et libère son fichier.
   Future<void> removeBackground(String pageId) async {
     final db = await DatabaseHelper().database;
     final PageModel page = await loadPage(pageId);
@@ -182,10 +150,11 @@ class PageService {
       where: 'id = ?',
       whereArgs: [pageId],
     );
-    await deleteBackgroundFile(page.backgroundPath);
+    await FileStore.releaseIfUnused(page.backgroundPath);
   }
 
-  /// Supprime une page, son image de fond sur le disque et ses zones (cascade).
+  /// Supprime une page et ses zones (cascade), puis libère ses fichiers
+  /// (fond, photos des zones).
   /// Refuse de supprimer la dernière page d'une template ou d'une fiche.
   Future<void> deletePage(String id) async {
     final db = await DatabaseHelper().database;
@@ -196,15 +165,31 @@ class PageService {
       throw Exception('Impossible de supprimer la dernière page.');
     }
 
-    await deleteBackgroundFile(page.backgroundPath);
+    // Chemins relevés AVANT la suppression (la cascade efface les zones)…
+    final List<String> files = await filesOfPages([id]);
     await db.delete('pages', where: 'id = ?', whereArgs: [id]);
+    // …et libérés APRÈS : un fichier partagé par une autre page reste.
+    // (Vérifiés tous ensemble, en une lecture de la base.)
+    await FileStore.releaseAllIfUnused(files);
   }
 
-  /// Supprime physiquement un fichier de fond s'il existe.
-  Future<void> deleteBackgroundFile(String? path) async {
-    if (path == null) return;
-    File file = File(path);
-    if (await file.exists()) await file.delete();
+  /// Fichiers utilisés par les pages [pageIds] : leurs fonds, les photos
+  /// de leurs zones et les images des choix de leurs menus déroulants.
+  /// Sert à les libérer après une suppression.
+  Future<List<String>> filesOfPages(List<String> pageIds) async {
+    if (pageIds.isEmpty) return [];
+    final db = await DatabaseHelper().database;
+    final String marks = List.filled(pageIds.length, '?').join(', ');
+    final rows = await db.rawQuery(
+      'SELECT backgroundPath AS path FROM pages WHERE id IN ($marks) AND backgroundPath IS NOT NULL '
+      'UNION '
+      'SELECT photoPath AS path FROM photoZones WHERE parentPage IN ($marks) AND photoPath IS NOT NULL '
+      'UNION '
+      'SELECT c.imagePath AS path FROM zoneChoices c JOIN choiceZones z ON z.id = c.parentZone '
+      'WHERE z.parentPage IN ($marks) AND c.imagePath IS NOT NULL',
+      [...pageIds, ...pageIds, ...pageIds],
+    );
+    return rows.map((row) => row['path'] as String).toList();
   }
 
   //////////////////////////////////////////////////////
@@ -212,10 +197,10 @@ class PageService {
   //////////////////////////////////////////////////////
 
   /// Duplique une page juste après l'originale et retourne l'ID de la copie.
-  /// Le fond est copié tel quel sous le nouvel ID (déjà à la bonne taille,
-  /// pas de redimensionnement). Les pages sont ensuite renumérotées 0..n-1.
-  ///
-  /// TODO : copier aussi les zones (texte, photo, jauge) de la page.
+  /// La copie a TOUTES ses zones (textes, photos, jauges) avec leur contenu.
+  /// Le fond et les photos ne sont pas recopiés sur le disque : la copie
+  /// pointe vers les mêmes fichiers (stockage partagé, voir FileStore).
+  /// Les pages sont ensuite renumérotées 0..n-1.
   Future<String> duplicatePage(String id) async {
     final db = await DatabaseHelper().database;
     final PageModel source = await loadPage(id);
@@ -223,33 +208,113 @@ class PageService {
     // Hors transaction : _generateId utilise la connexion principale,
     // qui est bloquée pendant une transaction sqflite.
     final String newId = await _generateId();
-    final String? newBackgroundPath =
-        await _copyBackground(source.backgroundPath, newId);
 
-    try {
-      await db.transaction((txn) async {
-        // Ordre actuel des pages du même parent, avec la copie insérée
-        // juste après la source.
-        final List<String> orderedIds = await _getSiblingIds(txn, source);
-        orderedIds.insert(orderedIds.indexOf(source.id) + 1, newId);
+    await db.transaction((txn) async {
+      // Ordre actuel des pages du même parent, avec la copie insérée
+      // juste après la source.
+      final List<String> orderedIds = await _getSiblingIds(txn, source);
+      orderedIds.insert(orderedIds.indexOf(source.id) + 1, newId);
 
-        final PageModel copy = PageModel(
-          id: newId,
-          parentTemplate: source.parentTemplate,
-          parentSheet: source.parentSheet,
-          backgroundPath: newBackgroundPath,
-          zOrder: 0, // valeur provisoire, fixée par la renumérotation
-        );
-        await txn.insert('pages', copy.toMap());
-        await _renumber(txn, orderedIds);
-      });
-    } catch (e) {
-      // La copie n'a pas été enregistrée : on ne laisse pas de fichier orphelin
-      await deleteBackgroundFile(newBackgroundPath);
-      rethrow;
-    }
-
+      final PageModel copy = PageModel(
+        id: newId,
+        parentTemplate: source.parentTemplate,
+        parentSheet: source.parentSheet,
+        backgroundPath: source.backgroundPath, // même fichier, partagé
+        zOrder: 0, // valeur provisoire, fixée par la renumérotation
+      );
+      await txn.insert('pages', copy.toMap());
+      await _copyZones(txn, source.id, newId);
+      await _renumber(txn, orderedIds);
+    });
     return newId;
+  }
+
+  /// Copie la page [sourcePageId] (fond + toutes ses zones) dans une
+  /// template ([parentTemplate]) ou une fiche ([parentSheet]), à la place
+  /// [zOrder]. Retourne l'ID de la copie, qui ne dépend plus de la source.
+  ///
+  /// Sert à créer une fiche (copie de la 1re page de la template) et à
+  /// dupliquer une fiche (copie de chacune de ses pages).
+  Future<String> copyPage({
+    required String sourcePageId,
+    String? parentTemplate,
+    String? parentSheet,
+    required double zOrder,
+  }) async {
+    final db = await DatabaseHelper().database;
+    final PageModel source = await loadPage(sourcePageId);
+
+    // Hors transaction (voir duplicatePage)
+    final String newId = await _generateId();
+
+    await db.transaction((txn) async {
+      final PageModel copy = PageModel(
+        id: newId,
+        parentTemplate: parentTemplate,
+        parentSheet: parentSheet,
+        backgroundPath: source.backgroundPath, // même fichier, partagé
+        zOrder: zOrder,
+      );
+      await txn.insert('pages', copy.toMap());
+      await _copyZones(txn, source.id, newId);
+    });
+    return newId;
+  }
+
+  //////////////////////////////////////////////////////
+  //                COPIE DES ZONES                   //
+  //////////////////////////////////////////////////////
+
+  /// Tables des zones et préfixe de leurs IDs ("textZone_00000001"…).
+  static const Map<String, String> _zoneTables = {
+    'textZones': 'textZone_',
+    'photoZones': 'photoZone_',
+    'ratingZones': 'ratingZone_',
+    'choiceZones': 'choiceZone_',
+  };
+
+  /// Copie toutes les zones de la page [fromPageId] vers [toPageId] :
+  /// mêmes valeurs (position, contenu, options, ordre, photo), nouvel ID.
+  /// Une photo déjà choisie garde le même fichier (stockage partagé).
+  Future<void> _copyZones(
+    Transaction txn,
+    String fromPageId,
+    String toPageId,
+  ) async {
+    for (final MapEntry(key: table, value: prefix) in _zoneTables.entries) {
+      final List<Map<String, Object?>> rows = await txn.rawQuery(
+        'SELECT * FROM $table WHERE parentPage = ? ORDER BY zOrder ASC',
+        [fromPageId],
+      );
+      if (rows.isEmpty) continue;
+
+      // Prochain numéro libre, puis +1 pour chaque zone copiée.
+      // (Dans la transaction : les IDs des zones de cette table sont lus
+      // avec la même connexion.)
+      int next = await _nextZoneNumber(txn, table, prefix);
+
+      for (final Map<String, Object?> row in rows) {
+        final String newZoneId = prefix + next.toString().padLeft(8, '0');
+        next++;
+
+        // Copie de la ligne avec le nouvel ID et la nouvelle page
+        final Map<String, Object?> copy = Map.of(row)
+          ..['id'] = newZoneId
+          ..['parentPage'] = toPageId;
+        await txn.insert(table, copy);
+        // Menu déroulant : ses choix sont copiés avec lui
+        if (table == 'choiceZones') {
+          await ChoiceZoneService.copyChoices(txn, row['id'] as String, newZoneId);
+        }
+      }
+    }
+  }
+
+  /// Numéro à utiliser pour le prochain ID de [table] (1 si vide).
+  Future<int> _nextZoneNumber(Transaction txn, String table, String prefix) async {
+    final String? lastId = (await txn.rawQuery('SELECT MAX(id) FROM $table'))
+        .first['MAX(id)'] as String?;
+    return lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
   }
 
   /// Enregistre un nouvel ordre : la page orderedIds[i] reçoit zOrder = i.
@@ -257,21 +322,6 @@ class PageService {
   Future<void> reorderPages(List<String> orderedIds) async {
     final db = await DatabaseHelper().database;
     await db.transaction((txn) => _renumber(txn, orderedIds));
-  }
-
-  /// Copie le fichier de fond sous `dossier/newId.ext` (même dossier que la source).
-  /// Retourne null si la page n'a pas de fond (ou si le fichier a disparu).
-  Future<String?> _copyBackground(String? sourcePath, String newId) async {
-    if (sourcePath == null) return null;
-    final File source = File(sourcePath);
-    if (!await source.exists()) return null;
-
-    final String targetPath = p.join(
-      p.dirname(sourcePath),
-      '$newId${p.extension(sourcePath)}',
-    );
-    await source.copy(targetPath);
-    return targetPath;
   }
 
   /// IDs des pages ayant le même parent (template ou fiche), dans l'ordre.
@@ -312,74 +362,17 @@ class PageService {
     );
     return maps.map((data) => PageModel.fromMap(data)).toList();
   }
-}
 
-//////////////////////////////////////////////////////
-//            TRAITEMENT D'IMAGE (ISOLATE)          //
-//////////////////////////////////////////////////////
-
-/// Décode, recadre, redimensionne et encode en PNG.
-/// Fonction de premier niveau (hors classe) : elle tourne dans un isolate
-/// et ne doit dépendre que de ses paramètres. Retourne null si l'image
-/// est illisible.
-Uint8List? _processBackground(
-  Uint8List bytes,
-  CropArea? crop,
-  int targetWidth,
-  int targetHeight,
-) {
-  final img.Image? decoded = img.decodeImage(bytes);
-  if (decoded == null) return null;
-
-  // Applique la rotation EXIF (photos de téléphone) : sans ça, les
-  // coordonnées du recadrage, calculées sur l'image telle qu'affichée,
-  // ne correspondraient pas aux pixels bruts.
-  img.Image image = img.bakeOrientation(decoded);
-
-  if (crop != null) {
-    image = _rotateAndCrop(image, crop);
-  }
-
-  final img.Image resized = img.copyResize(
-    image,
-    width: targetWidth,
-    height: targetHeight,
-    interpolation: img.Interpolation.average,
-  );
-  return img.encodePng(resized);
-}
-
-/// Applique la zone choisie dans l'outil de recadrage (voir CropArea) :
-/// 1. fait pivoter toute l'image de crop.rotation degrés (sens horaire) ;
-/// 2. retrouve où se trouve le centre du cadre dans l'image pivotée ;
-/// 3. découpe un rectangle droit de la taille du cadre autour.
-img.Image _rotateAndCrop(img.Image image, CropArea crop) {
-  img.Image rotated = image;
-  if (crop.rotation % 360 != 0) {
-    // copyRotate agrandit l'image pour tout contenir ; le centre de
-    // l'image reste au centre.
-    rotated = img.copyRotate(
-      image,
-      angle: crop.rotation,
-      interpolation: img.Interpolation.linear,
+  /// Retourne les pages d'une fiche, dans l'ordre d'affichage.
+  Future<List<PageModel>> getPagesFromSheet(String sheetId) async {
+    final db = await DatabaseHelper().database;
+    List<Map<String, Object?>> maps = await db.rawQuery(
+      'SELECT * FROM pages WHERE parentSheet = ? ORDER BY zOrder ASC',
+      [sheetId],
     );
+    return maps.map((data) => PageModel.fromMap(data)).toList();
   }
-
-  // Centre du cadre, mesuré depuis le centre de l'image originale…
-  final double dx = crop.centerX - image.width / 2;
-  final double dy = crop.centerY - image.height / 2;
-  // …tourné du même angle, puis replacé depuis le centre de l'image pivotée.
-  final double radians = crop.rotation * math.pi / 180;
-  final double cos = math.cos(radians);
-  final double sin = math.sin(radians);
-  final double centerX = rotated.width / 2 + dx * cos - dy * sin;
-  final double centerY = rotated.height / 2 + dx * sin + dy * cos;
-
-  // Rectangle à découper, gardé dans l'image (arrondis)
-  final int width = crop.width.round().clamp(1, rotated.width);
-  final int height = crop.height.round().clamp(1, rotated.height);
-  final int x = (centerX - width / 2).round().clamp(0, rotated.width - width);
-  final int y = (centerY - height / 2).round().clamp(0, rotated.height - height);
-
-  return img.copyCrop(rotated, x: x, y: y, width: width, height: height);
 }
+
+// Le traitement d'image (recadrage, rotation, compression) est dans
+// utils/image_processing.dart, commun avec les photos des zones photo.

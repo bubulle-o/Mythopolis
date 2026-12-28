@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/graphism_manager.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
 
 
@@ -39,7 +41,7 @@ class _ShapePickerDialogState extends State<ShapePickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FramedDialog(
       title: const Text('Choisir une forme'),
       content: SizedBox(
         width: 480,
@@ -84,9 +86,6 @@ class _ShapePickerDialogState extends State<ShapePickerDialog> {
         final List<String> paths = snapshot.data!
             .where((path) => ShapeCatalog.nameOf(path).toLowerCase().contains(_search))
             .toList();
-        if (paths.isEmpty) {
-          return const Center(child: Text('Aucune forme trouvée'));
-        }
 
         return GridView.builder(
           // Cases d'environ 110 px de large, autant que la place permet
@@ -96,16 +95,32 @@ class _ShapePickerDialogState extends State<ShapePickerDialog> {
             crossAxisSpacing: 8,
             childAspectRatio: 0.85, // un peu plus haut que large (nom dessous)
           ),
-          itemCount: paths.length,
-          itemBuilder: (context, index) => _buildShapeTile(paths[index]),
+          // 1re case : « + » (nouvelle forme), puis les formes
+          itemCount: paths.length + 1,
+          itemBuilder: (context, index) =>
+              index == 0 ? _buildAddTile() : _buildShapeTile(paths[index - 1]),
         );
       },
     );
   }
 
+  /// La case « + » : crée une forme (voir showShapeCreator) et la choisit.
+  Widget _buildAddTile() {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          final String? path = await showShapeCreator(context);
+          if (path != null && mounted) Navigator.pop(context, path);
+        },
+        child: const Center(child: Icon(Icons.add, size: 40)),
+      ),
+    );
+  }
+
   /// Une case : aperçu de la forme + son nom. Un clic la choisit.
   Widget _buildShapeTile(String assetPath) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
+    final ColorScheme colors = MenuLook.theme(context).colorScheme;
 
     return Card(
       clipBehavior: Clip.antiAlias,

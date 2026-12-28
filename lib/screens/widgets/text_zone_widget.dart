@@ -1,9 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_quill/flutter_quill.dart';
+import 'package:mythopolis/utils/text_textures.dart';
+import 'package:mythopolis/utils/quill_clipboard.dart';
 import 'package:mythopolis/models/text_zone.dart';
+import 'package:mythopolis/screens/widgets/dashed_border_painter.dart';
+import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/internal_links.dart';
+import 'package:mythopolis/utils/placeholder.dart';
 
 
 //////////////////////////////////////////////////////
@@ -46,6 +52,14 @@ class TextZoneWidget extends StatefulWidget {
 
   final bool isSelected;
   final bool isEditing;
+  /// false : rendu final (lecture de fiche), sans cadre ni pointillés.
+  final bool decorated;
+  /// true (template) : on déplace, redimensionne, règle le style.
+  /// false (fiche) : la zone est fixe.
+  final bool canEditLayout;
+  /// true (fiche en édition) : on tape directement dans une zone de texte
+  /// (pas dans un texte fixe, qui reste celui de la template).
+  final bool canEditContent;
 
   final VoidCallback onSelect;
   /// Double-clic : donne à l'écran le controller à brancher sur la barre.
@@ -54,7 +68,9 @@ class TextZoneWidget extends StatefulWidget {
   final ValueChanged<Rect> onRectChanged;
   /// Le style a changé : nouveau contenu en Delta JSON, à sauvegarder.
   final ValueChanged<String> onContentChanged;
-  final VoidCallback onDelete;
+  /// Clic droit : position de la souris (écran). Le menu est affiché par
+  /// PageCanvas, commun à toutes les zones.
+  final ValueChanged<Offset> onContextMenu;
 
   const TextZoneWidget({
     super.key,
@@ -63,11 +79,14 @@ class TextZoneWidget extends StatefulWidget {
     required this.uiScale,
     required this.isSelected,
     required this.isEditing,
+    this.decorated = true,
+    this.canEditLayout = true,
+    this.canEditContent = false,
     required this.onSelect,
     required this.onStartEditing,
     required this.onRectChanged,
     required this.onContentChanged,
-    required this.onDelete,
+    required this.onContextMenu,
   });
 
   @override
@@ -99,6 +118,9 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
   void initState() {
     super.initState();
     _createController();
+    // Fiche en édition : quand on clique dans la zone, l'écran branche la
+    // barre Quill complète sur son controller
+    _editorFocus.addListener(_onFocusChanged);
   }
 
   @override
@@ -111,17 +133,29 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
       _gestureRect = null;
     }
 
+    // Passage lecture ↔ édition : le controller dépend du mode (lecture
+    // seule, règles de saisie) → on le recrée.
+    final bool modeChanged = oldWidget.canEditLayout != widget.canEditLayout ||
+        oldWidget.canEditContent != widget.canEditContent;
+
     // Contenu modifié ailleurs que par ce controller → on le recrée.
     // (Quand c'est NOUS qui avons sauvegardé, le contenu est identique.)
-    // Jamais en mode format : le controller est branché sur la barre, et
-    // certaines actions (ex. "effacer le format") font plusieurs
-    // sauvegardes d'affilée → la base peut renvoyer un état intermédiaire.
-    // Pendant l'édition, c'est le controller qui fait foi.
-    if (!widget.isEditing &&
+    // Jamais pendant l'édition (mode format, ou saisie en cours) : le
+    // controller est branché sur la barre, et certaines actions font
+    // plusieurs sauvegardes d'affilée → la base peut renvoyer un état
+    // intermédiaire. Pendant l'édition, c'est le controller qui fait foi.
+    final bool contentChanged = !widget.isEditing &&
         !oldWidget.isEditing &&
-        widget.zone.content != _currentContentJson()) {
+        !_editorFocus.hasFocus &&
+        widget.zone.content != _currentContentJson();
+
+    if (modeChanged || contentChanged) {
       _disposeController();
       _createController();
+    } else if (oldWidget.isEditing && !widget.isEditing && _isFilling && _plainText.isEmpty) {
+      // Fin de l'édition d'une zone de fiche laissée vide : le placeholder
+      // revient, avec son design
+      _restorePlaceholder();
     }
 
     // Sortie du mode édition : on enlève la sélection et le curseur.
@@ -136,6 +170,7 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
 
   @override
   void dispose() {
+    _editorFocus.removeListener(_onFocusChanged);
     _disposeController();
     _editorFocus.dispose();
     _editorScroll.dispose();
@@ -145,23 +180,83 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
   /// Texte fixe : contenu modifiable dans la template.
   bool get _isFixedText => widget.zone.isLocked;
 
-  /// Vrai quand on peut taper dans la zone (texte fixe en édition).
+  /// Vrai quand on peut taper dans la zone (texte fixe en édition, dans
+  /// la template).
   bool get _isTyping => widget.isEditing && _isFixedText;
 
-  /// Crée le controller à partir du contenu stocké (Delta JSON).
-  void _createController() {
-    final String? content = widget.zone.content;
-    final Document document = (content != null && content.isNotEmpty)
+  /// Fiche en édition, zone de texte : on la remplit.
+  bool get _isFilling => widget.canEditContent && !_isFixedText;
+
+  /// Fiche en lecture : ni la mise en page ni le contenu ne changent.
+  bool get _isReading => !widget.canEditLayout && !widget.canEditContent;
+
+  /// Le texte actuel de la zone, sans espaces autour.
+  String get _plainText => _controller.document.toPlainText().trim();
+
+  /// La zone contient encore exactement le placeholder de la template.
+  bool get _hasPlaceholder =>
+      _plainText == _placeholderDocument.toPlainText().trim() ||
+      _plainText == kPlaceholderText.trim();
+
+  /// Zone "vide" : placeholder ou rien. Invisible en lecture.
+  bool get _isEmpty => _plainText.isEmpty || _hasPlaceholder;
+
+  /// Styles Quill des zones de texte : comme ceux de Quill, mais le texte
+  /// sans taille choisie fait kCanvasDefaultFontSize (34) au lieu de 16
+  /// (16 px est minuscule sur une page de 1240 px de large).
+  /// Paragraphes et listes ; le reste (gras, couleurs…) ne change pas.
+  static DefaultStyles _canvasTextStyles(BuildContext context) {
+    final DefaultStyles quill = DefaultStyles.getInstance(context);
+    final DefaultTextBlockStyle paragraph = quill.paragraph!;
+    final DefaultListBlockStyle lists = quill.lists!;
+    TextStyle bigger(TextStyle style) => style.copyWith(fontSize: kCanvasDefaultFontSize);
+
+    return DefaultStyles(
+      paragraph: paragraph.copyWith(style: bigger(paragraph.style)),
+      lists: DefaultListBlockStyle(
+        bigger(lists.style),
+        lists.horizontalSpacing,
+        lists.verticalSpacing,
+        lists.lineSpacing,
+        lists.decoration,
+        lists.checkboxUIBuilder,
+        indentWidthBuilder: lists.indentWidthBuilder,
+        numberPointWidthBuilder: lists.numberPointWidthBuilder,
+      ),
+    );
+  }
+
+  /// Crée le controller à partir du contenu stocké (Delta JSON), ou de
+  /// [content] s'il est donné (ex. placeholder remis).
+  void _createController({String? content}) {
+    content ??= widget.zone.content;
+    Document document = (content != null && content.isNotEmpty)
         ? Document.fromJson(jsonDecode(content))
         : Document();
+
+    // Fiche en édition : une zone enregistrée vide (ex. quittée pendant
+    // un changement de page) s'affiche avec son placeholder
+    if (_isFilling && document.toPlainText().trim().isEmpty) {
+      document = Document.fromJson(jsonDecode(_placeholderJson));
+    }
 
     _controller = QuillController(
       document: document,
       selection: const TextSelection.collapsed(offset: 0),
-      // Zone de texte : refuse toute modification du TEXTE (frappe,
-      // collage, suppression). Le formatage passe par formatText, qui
-      // n'est pas concerné. Texte fixe : pas de blocage (null).
-      onReplaceText: _isFixedText ? null : (index, length, data) => false,
+      // Règles de saisie selon le mode :
+      // - fiche, zone de texte : dans une zone vide, le texte tapé prend
+      //   le design de la template ;
+      // - template, zone de texte : refuse toute modification du TEXTE
+      //   (frappe, collage, suppression) — le formatage passe par
+      //   formatText, qui n'est pas concerné ;
+      // - texte fixe : pas de blocage (null).
+      onReplaceText: _isFilling
+          ? _keepTemplateStyle
+          : (_isFixedText ? null : (index, length, data) => false),
+      // Lecture : texte sélectionnable et défilable, mais pas modifiable
+      readOnly: _isReading,
+      // Copier-coller qui marche sous Windows (voir quill_clipboard.dart)
+      config: appQuillControllerConfig,
     );
 
     // Chaque changement (style, ou texte tapé pour un texte fixe) est
@@ -179,6 +274,75 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
   /// Contenu actuel du controller, au format stocké en base.
   String _currentContentJson() =>
       jsonEncode(_controller.document.toDelta().toJson());
+
+
+  //////////////////////////////////////////////////////
+  //          SAISIE DANS UNE FICHE (PLACEHOLDER)     //
+  //////////////////////////////////////////////////////
+
+  // Le placeholder vient de la template, avec son design. Il est gardé à
+  // part (TextZone.placeholder) : on peut toujours le remettre, et le texte
+  // tapé dans une zone vide prend son design.
+
+  /// Placeholder de la zone (Delta JSON) ; ancien format : celui par défaut.
+  String get _placeholderJson => widget.zone.placeholder ?? placeholderDelta();
+
+  /// Le placeholder en tant que document Quill (lu une seule fois).
+  late final Document _placeholderDocument =
+      Document.fromJson(jsonDecode(_placeholderJson));
+
+  /// Design "de caractère" du placeholder (police, taille, couleur, gras…).
+  /// L'alignement, lui, est porté par le retour à la ligne final, qui reste.
+  Style get _placeholderStyle => Style.attr({
+        for (final Attribute attribute
+            in _placeholderDocument.collectStyle(0, 0).attributes.values)
+          if (attribute.isInline) attribute.key: attribute,
+      });
+
+  /// Appelé par Quill AVANT chaque modification du texte. Si la zone est
+  /// vide, ce qui est tapé prend le design du placeholder (toggledStyle =
+  /// style appliqué au prochain texte inséré). La modification passe
+  /// toujours (return true).
+  bool _keepTemplateStyle(int index, int length, Object? data) {
+    if (_plainText.isEmpty) _controller.toggledStyle = _placeholderStyle;
+    return true;
+  }
+
+  /// Fiche en édition, clic dans la zone (focus) : la barre Quill complète
+  /// est branchée sur ce controller ; si la zone contient le placeholder,
+  /// elle se vide.
+  ///
+  /// La SORTIE de la zone n'est pas détectée ici : ouvrir un menu de la
+  /// barre (police, couleur…) retire aussi le focus. Elle est détectée
+  /// quand l'écran met fin à l'édition (isEditing repasse à false, voir
+  /// didUpdateWidget) : clic sur le fond, Échap, Terminer, autre zone…
+  void _onFocusChanged() {
+    if (!_isFilling || !_editorFocus.hasFocus) return;
+    widget.onStartEditing(_controller);
+    if (_hasPlaceholder) _clearPlaceholder();
+  }
+
+  /// Vide la zone (on garde le retour à la ligne final, qui porte
+  /// l'alignement) ; le curseur est prêt avec le design de la template.
+  void _clearPlaceholder() {
+    _controller.replaceText(
+      0,
+      _controller.document.length - 1,
+      '',
+      const TextSelection.collapsed(offset: 0),
+    );
+    _controller.toggledStyle = _placeholderStyle;
+  }
+
+  /// Remet le placeholder d'origine (avec son design) dans la zone et
+  /// l'enregistre. Appelé depuis didUpdateWidget (un build suit : pas de
+  /// setState).
+  void _restorePlaceholder() {
+    final String json = _placeholderJson;
+    widget.onContentChanged(json);
+    _disposeController();
+    _createController(content: json);
+  }
 
 
   //////////////////////////////////////////////////////
@@ -277,19 +441,10 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
     }
   }
 
-  /// Menu du clic droit, ouvert à la position de la souris.
+  /// Clic droit : sélectionne la zone, puis demande le menu commun.
   void _showContextMenu(TapUpDetails details) {
     widget.onSelect();
-    final Offset p = details.globalPosition;
-    showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(p.dx, p.dy, p.dx, p.dy),
-      items: const [
-        PopupMenuItem(value: 'delete', child: Text('Supprimer')),
-      ],
-    ).then((value) {
-      if (value == 'delete') widget.onDelete();
-    });
+    widget.onContextMenu(details.globalPosition);
   }
 
 
@@ -299,6 +454,12 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
 
   @override
   Widget build(BuildContext context) {
+    // Lecture de fiche : une zone de texte vide (placeholder ou rien)
+    // n'apparaît pas
+    if (_isReading && !_isFixedText && _isEmpty) {
+      return const SizedBox.shrink();
+    }
+
     final double h = _handleHalf;
 
     // Le widget déborde de la zone de h de chaque côté : les poignées
@@ -311,11 +472,62 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
           Positioned.fill(
             child: Padding(
               padding: EdgeInsets.all(h),
-              child: _buildBody(),
+              child: widget.canEditLayout ? _buildBody() : _buildSheetBody(),
             ),
           ),
-          if (widget.isSelected && !widget.isEditing) ..._buildHandles(),
+          if (widget.canEditLayout && widget.isSelected && !widget.isEditing)
+            ..._buildHandles(),
         ],
+      ),
+    );
+  }
+
+  /// Dans une fiche : la zone ne bouge pas, les clics vont directement à
+  /// l'éditeur (placer le curseur, sélectionner, défiler, liens).
+  /// - zone de texte en édition : pointillés, saisie directe ;
+  /// - texte fixe : jamais de bord, non modifiable (celui de la template) ;
+  /// - lecture : aucun bord, texte défilable mais pas modifiable.
+  Widget _buildSheetBody() {
+    final double px = widget.uiScale; // 1 pixel d'écran
+    final bool showDashedBorder = widget.decorated && _isFilling;
+
+    return CustomPaint(
+      foregroundPainter: showDashedBorder
+          ? DashedBorderPainter(
+              color: Colors.grey.withValues(alpha: 0.8),
+              strokeWidth: px,
+              dashLength: 6 * px,
+            )
+          : null,
+      // ClipRect : le texte qui dépasse est coupé (il défile à l'intérieur)
+      child: ClipRect(
+        child: IgnorePointer(
+          // Texte fixe en édition de fiche : ni clic ni saisie
+          ignoring: _isFixedText && widget.canEditContent,
+          child: MouseRegion(
+            cursor: _isFilling ? SystemMouseCursors.text : MouseCursor.defer,
+            // Clic sur le texte = focus → en lecture, Ctrl+C / Ctrl+A
+            // marchent (en saisie, l'éditeur prenait déjà le focus)
+            child: FocusOnPointerDown(
+              focusNode: _editorFocus,
+              child: QuillEditor.basic(
+                controller: _controller,
+                focusNode: _editorFocus,
+                scrollController: _editorScroll,
+                config: QuillEditorConfig(
+                  showCursor: _isFilling,
+                  padding: EdgeInsets.zero,
+                  // Couleurs texturées (doré, marbres) du texte
+                  customStyleBuilder: textTextureStyle,
+                  // Texte sans taille choisie : 34 px de la page
+                  customStyles: _canvasTextStyles(context),
+                  // Lien cliqué (lecture) : objet de l'appli, ou site web
+                  onLaunchUrl: (url) => openLink(context, url), // interne ou web
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -330,14 +542,17 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
     // Bordure pleine : colorée si sélectionnée, autre couleur en édition.
     // Au repos : trait gris pour un texte fixe ; pour une zone de texte,
     // pas de bordure ici, ce sont les pointillés dessinés plus bas.
-    final Border? border = widget.isEditing
-        ? Border.all(color: colors.tertiary, width: 2 * px)
-        : widget.isSelected
-            ? Border.all(color: colors.primary, width: 2 * px)
-            : _isFixedText
-                ? Border.all(color: Colors.grey.withValues(alpha: 0.6), width: px)
-                : null;
-    final bool showDashedBorder = border == null;
+    // Sans décorations (lecture de fiche) : ni bordure ni pointillés.
+    final Border? border = !widget.decorated
+        ? null
+        : widget.isEditing
+            ? Border.all(color: colors.tertiary, width: 2 * px)
+            : widget.isSelected
+                ? Border.all(color: colors.primary, width: 2 * px)
+                : _isFixedText
+                    ? Border.all(color: Colors.grey.withValues(alpha: 0.6), width: px)
+                    : null;
+    final bool showDashedBorder = widget.decorated && border == null;
 
     // En saisie : aucun geste ici (null), tout va à l'éditeur
     final bool gesturesOn = !_isTyping;
@@ -359,7 +574,7 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
         child: CustomPaint(
           // Pointillés par-dessus le texte (zone de texte au repos)
           foregroundPainter: showDashedBorder
-              ? _DashedBorderPainter(
+              ? DashedBorderPainter(
                   color: Colors.grey.withValues(alpha: 0.8),
                   strokeWidth: px,
                   dashLength: 6 * px,
@@ -385,6 +600,10 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
                   config: QuillEditorConfig(
                     showCursor: _isTyping,
                     padding: EdgeInsets.zero,
+                    // Couleurs texturées (doré, marbres) du texte
+                    customStyleBuilder: textTextureStyle,
+                    // Texte sans taille choisie : 34 px de la page
+                    customStyles: _canvasTextStyles(context),
                   ),
                 ),
               ),
@@ -444,55 +663,4 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
         ? SystemMouseCursors.resizeUpLeftDownRight
         : SystemMouseCursors.resizeUpRightDownLeft;
   }
-}
-
-
-//////////////////////////////////////////////////////
-//               BORDURE EN POINTILLÉS              //
-//////////////////////////////////////////////////////
-
-/// Dessine un rectangle en pointillés sur tout le widget.
-/// (Flutter n'a pas de bordure pointillée toute faite.)
-class _DashedBorderPainter extends CustomPainter {
-  final Color color;
-  final double strokeWidth;
-  final double dashLength; // longueur d'un tiret = longueur d'un espace
-
-  _DashedBorderPainter({
-    required this.color,
-    required this.strokeWidth,
-    required this.dashLength,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
-      ..color = color
-      ..strokeWidth = strokeWidth
-      ..style = PaintingStyle.stroke;
-
-    // Les 4 côtés, parcourus dans le sens des aiguilles d'une montre
-    final List<(Offset, Offset)> sides = [
-      (Offset.zero, Offset(size.width, 0)),
-      (Offset(size.width, 0), Offset(size.width, size.height)),
-      (Offset(size.width, size.height), Offset(0, size.height)),
-      (Offset(0, size.height), Offset.zero),
-    ];
-
-    for (final (start, end) in sides) {
-      final double length = (end - start).distance;
-      final Offset direction = (end - start) / length;
-      // Un tiret, un espace, un tiret… jusqu'au bout du côté
-      for (double d = 0; d < length; d += 2 * dashLength) {
-        final double dashEnd = (d + dashLength).clamp(0, length);
-        canvas.drawLine(start + direction * d, start + direction * dashEnd, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedBorderPainter old) =>
-      old.color != color ||
-      old.strokeWidth != strokeWidth ||
-      old.dashLength != dashLength;
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/models/page_model.dart';
 import 'package:mythopolis/services/page_service.dart';
@@ -42,27 +42,44 @@ class PageProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Recharge les pages du propriétaire courant.
+  /// Charge les pages d'une fiche et mémorise le contexte.
+  Future<void> loadPagesFromSheet(String sheetId) async {
+    _currentOwnerId = sheetId;
+    _currentIsTemplate = false;
+    _pages = await _service.getPagesFromSheet(sheetId);
+    notifyListeners();
+  }
+
+  /// Recharge les pages du propriétaire courant (template ou fiche).
   Future<void> _reload() async {
     if (_currentOwnerId == null) return;
     if (_currentIsTemplate) {
       await loadPagesFromTemplate(_currentOwnerId!);
+    } else {
+      await loadPagesFromSheet(_currentOwnerId!);
     }
-    // (versant fiche à ajouter plus tard)
   }
 
-  /// Crée une page vierge dans une template et retourne son ID.
-  Future<String> addPageTemplate(
-    String parentTemplate,
-    int canvasWidth,
-    int canvasHeight,
-    double zOrder,
+  /// Ajoute à la fiche [sheetId] une copie de la page de template
+  /// [templatePageId] (fond + zones, dans sa version actuelle), juste
+  /// après la page [afterId]. Retourne l'ID de la nouvelle page.
+  Future<String> addTemplatePageToSheet(
+    String sheetId,
+    String templatePageId,
+    String afterId,
   ) async {
-    String id = await _service.addPage(
-        parentTemplate, null, null, canvasWidth, canvasHeight, zOrder);
+    // Copiée en fin de liste (zOrder provisoire), puis replacée
+    final String id = await _service.copyPage(
+      sourcePageId: templatePageId,
+      parentSheet: sheetId,
+      zOrder: _pages.length.toDouble(),
+    );
+
+    final List<String> orderedIds = _pages.map((page) => page.id).toList();
+    orderedIds.insert(orderedIds.indexOf(afterId) + 1, id);
+    await _service.reorderPages(orderedIds);
 
     await _reload();
-
     return id;
   }
 

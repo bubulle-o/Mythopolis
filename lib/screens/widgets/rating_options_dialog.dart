@@ -1,14 +1,179 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/models/rating_zone.dart';
+import 'package:mythopolis/screens/widgets/color_choice_dialog.dart';
 
-/// Les options d'une jauge réglables au clic droit.
+/// Les 3 couleurs d'une jauge à colorier.
+typedef RatingColors = ({
+  Color fill,         // fond de l'icône pleine
+  Color outline,      // contour de l'icône pleine
+  Color empty,        // icône vide
+});
+
+/// Les couleurs enregistrées dans une jauge posée.
+RatingColors ratingColorsOf(RatingZone zone) => (
+      fill: Color(zone.fillColor),
+      outline: Color(zone.outlineColor),
+      empty: Color(zone.emptyColor),
+    );
+
+/// Les options d'une jauge réglables au clic droit (template).
 typedef RatingOptions = ({
   int count,          // nombre d'icônes (1 à 20)
   int value,          // valeur initiale = icônes pleines (0 à count)
   bool showEmpty,     // icônes vides visibles en lecture de fiche
   RatingLayout layout,
   int rowCount,       // nombre de lignes (disposition "plusieurs lignes")
+  RatingColors colors, // jauge à colorier seulement
 });
+
+/// Les options d'une jauge dans une fiche en édition.
+typedef SheetRatingOptions = ({
+  int visibleCount,   // icônes affichées (pleines et vides comprises)
+  RatingColors colors, // jauge à colorier seulement
+});
+
+
+//////////////////////////////////////////////////////
+//            LES 3 COULEURS (RÉUTILISABLE)         //
+//////////////////////////////////////////////////////
+
+/// Les 3 lignes « Couleur du fond / du contour / des icônes vides », pour
+/// une jauge à colorier. [onChanged] reçoit les 3 couleurs mises à jour.
+class _RatingColorsEditor extends StatelessWidget {
+  final RatingColors colors;
+  final ValueChanged<RatingColors> onChanged;
+
+  const _RatingColorsEditor({required this.colors, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ColorChoiceRow(
+          label: 'Couleur du fond',
+          color: colors.fill,
+          onChanged: (c) => onChanged((fill: c, outline: colors.outline, empty: colors.empty)),
+        ),
+        ColorChoiceRow(
+          label: 'Couleur du contour',
+          color: colors.outline,
+          onChanged: (c) => onChanged((fill: colors.fill, outline: c, empty: colors.empty)),
+        ),
+        ColorChoiceRow(
+          label: 'Couleur des icônes vides',
+          color: colors.empty,
+          onChanged: (c) => onChanged((fill: colors.fill, outline: colors.outline, empty: c)),
+        ),
+      ],
+    );
+  }
+}
+
+
+//////////////////////////////////////////////////////
+//         OPTIONS DANS UNE FICHE EN ÉDITION        //
+//////////////////////////////////////////////////////
+
+/// Fenêtre du clic droit sur une jauge, dans une fiche en édition :
+/// - combien d'icônes afficher (pleines et vides comprises), entre 1 et
+///   [maxCount] (le nombre défini dans la template) ;
+/// - les couleurs, si la jauge est à colorier ([tintable]).
+/// Retourne les options choisies, ou null si annulé.
+class SheetRatingOptionsDialog extends StatefulWidget {
+  final SheetRatingOptions initial;
+  final int maxCount;
+  final bool tintable;
+
+  const SheetRatingOptionsDialog({
+    super.key,
+    required this.initial,
+    required this.maxCount,
+    required this.tintable,
+  });
+
+  static Future<SheetRatingOptions?> show(
+    BuildContext context, {
+    required SheetRatingOptions initial,
+    required int maxCount,
+    required bool tintable,
+  }) {
+    return showDialog<SheetRatingOptions>(
+      context: context,
+      builder: (context) => SheetRatingOptionsDialog(
+        initial: initial,
+        maxCount: maxCount,
+        tintable: tintable,
+      ),
+    );
+  }
+
+  @override
+  State<SheetRatingOptionsDialog> createState() => _SheetRatingOptionsDialogState();
+}
+
+class _SheetRatingOptionsDialogState extends State<SheetRatingOptionsDialog> {
+  late int _count = widget.initial.visibleCount.clamp(1, widget.maxCount);
+  late RatingColors _colors = widget.initial.colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return FramedDialog(
+      title: const Text('Options de la jauge'),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Icônes visibles : « [-] 6 / 10 [+] » ──
+            Row(
+              children: [
+                const Expanded(child: Text('Icônes visibles')),
+                IconButton(
+                  icon: const Icon(Icons.remove),
+                  onPressed: _count > 1 ? () => setState(() => _count--) : null,
+                ),
+                SizedBox(
+                  width: 72,
+                  child: Text('$_count / ${widget.maxCount}', textAlign: TextAlign.center),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.add),
+                  onPressed: _count < widget.maxCount ? () => setState(() => _count++) : null,
+                ),
+              ],
+            ),
+
+            // ── Couleurs (jauge à colorier seulement) ──
+            if (widget.tintable) ...[
+              const Divider(),
+              _RatingColorsEditor(
+                colors: _colors,
+                onChanged: (c) => setState(() => _colors = c),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop<SheetRatingOptions>(
+            context,
+            (visibleCount: _count, colors: _colors),
+          ),
+          child: const Text('Valider'),
+        ),
+      ],
+    );
+  }
+}
 
 
 //////////////////////////////////////////////////////
@@ -19,17 +184,23 @@ typedef RatingOptions = ({
 /// null si annulé.
 class RatingOptionsDialog extends StatefulWidget {
   final RatingOptions initial;
+  /// Jauge à colorier : on affiche aussi le choix des 3 couleurs.
+  final bool tintable;
 
-  const RatingOptionsDialog({super.key, required this.initial});
+  const RatingOptionsDialog({super.key, required this.initial, required this.tintable});
 
   /// Nombre maximal d'icônes dans une jauge.
   static const int maxCount = 20;
 
   /// Ouvre la fenêtre et attend le résultat.
-  static Future<RatingOptions?> show(BuildContext context, RatingOptions initial) {
+  static Future<RatingOptions?> show(
+    BuildContext context,
+    RatingOptions initial, {
+    required bool tintable,
+  }) {
     return showDialog<RatingOptions>(
       context: context,
-      builder: (context) => RatingOptionsDialog(initial: initial),
+      builder: (context) => RatingOptionsDialog(initial: initial, tintable: tintable),
     );
   }
 
@@ -45,6 +216,7 @@ class _RatingOptionsDialogState extends State<RatingOptionsDialog> {
   late bool _showEmpty = widget.initial.showEmpty;
   late RatingLayout _layout = widget.initial.layout;
   late int _rowCount = widget.initial.rowCount;
+  late RatingColors _colors = widget.initial.colors;
 
 
   //////////////////////////////////////////////////////
@@ -53,7 +225,7 @@ class _RatingOptionsDialogState extends State<RatingOptionsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return FramedDialog(
       title: const Text('Options de la jauge'),
       content: SizedBox(
         width: 380,
@@ -133,6 +305,17 @@ class _RatingOptionsDialogState extends State<RatingOptionsDialog> {
                   onChanged: (v) => setState(() => _rowCount = v),
                 ),
               ],
+
+              // ── Couleurs (jauge à colorier seulement) ──
+              // Ce sont les couleurs de départ des fiches ; chaque fiche
+              // pourra ensuite les changer.
+              if (widget.tintable) ...[
+                const Divider(),
+                _RatingColorsEditor(
+                  colors: _colors,
+                  onChanged: (c) => setState(() => _colors = c),
+                ),
+              ],
             ],
           ),
         ),
@@ -149,6 +332,7 @@ class _RatingOptionsDialogState extends State<RatingOptionsDialog> {
             showEmpty: _showEmpty,
             layout: _layout,
             rowCount: _rowCount.clamp(1, _count),
+            colors: _colors,
           )),
           child: const Text('Valider'),
         ),

@@ -1,7 +1,11 @@
+import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/image_not_found.dart';
 import 'package:mythopolis/models/photo_zone.dart';
+import 'package:mythopolis/screens/widgets/dashed_border_painter.dart';
+import 'package:mythopolis/screens/widgets/empty_photo_shape.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
 
 
@@ -17,11 +21,16 @@ import 'package:mythopolis/utils/shape_catalog.dart';
 /// Comportement :
 /// - clic        → sélectionne la zone (bordure + 4 poignées de coin)
 /// - glisser     → déplace la zone
-/// - poignées    → redimensionne en GARDANT LES PROPORTIONS de la forme
-/// - clic droit  → menu Supprimer
+/// - poignées de COIN → redimensionne en GARDANT LES PROPORTIONS actuelles
+/// - poignées de BORD (milieu des côtés) → change seulement la largeur ou
+///   la hauteur : la forme se DÉFORME
+/// - clic droit  → menu commun des zones (affiché par PageCanvas), avec
+///   « Proportions initiales »
 ///
 /// Dans la template, la forme est affichée en gris opaque avec une icône photo :
 /// la vraie photo sera choisie dans la fiche.
+/// Avec [outlineOnly] (photo placée sous l'image de fond), seul un contour
+/// en pointillés est dessiné, par-dessus le fond.
 class PhotoZoneWidget extends StatefulWidget {
   final PhotoZone zone;
 
@@ -32,10 +41,21 @@ class PhotoZoneWidget extends StatefulWidget {
   final double uiScale;
 
   final bool isSelected;
+  /// true : contour en pointillés seulement (photo sous le fond).
+  final bool outlineOnly;
+  /// false : rendu final (lecture de fiche). Une zone sans photo est
+  /// alors invisible.
+  final bool decorated;
+  /// true (template) : on déplace et redimensionne la zone.
+  /// false (fiche) : la zone est fixe.
+  final bool canEditLayout;
   final VoidCallback onSelect;
+  /// Fiche en édition : clic sur la zone = choisir la photo. null : rien.
+  final VoidCallback? onPickPhoto;
   /// Fin d'un déplacement / redimensionnement, en fractions de la page.
   final ValueChanged<Rect> onRectChanged;
-  final VoidCallback onDelete;
+  /// Clic droit : position de la souris (écran). null : pas de menu.
+  final ValueChanged<Offset>? onContextMenu;
 
   const PhotoZoneWidget({
     super.key,
@@ -43,9 +63,13 @@ class PhotoZoneWidget extends StatefulWidget {
     required this.canvasSize,
     required this.uiScale,
     required this.isSelected,
+    this.outlineOnly = false,
+    this.decorated = true,
+    this.canEditLayout = true,
     required this.onSelect,
+    this.onPickPhoto,
     required this.onRectChanged,
-    required this.onDelete,
+    required this.onContextMenu,
   });
 
   @override
@@ -125,7 +149,8 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
   }
 
   /// Redimensionne depuis le coin (ax, ay) — ax/ay valent -1 ou 1 —
-  /// en gardant les proportions. Le coin opposé ne bouge pas.
+  /// en gardant les proportions ACTUELLES (celles d'avant le geste,
+  /// même si la zone a été déformée). Le coin opposé ne bouge pas.
   void _resize(int ax, int ay, Offset delta) {
     final Rect r = _rect;
     final double ratio = _ratio;
@@ -163,6 +188,33 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
     });
   }
 
+  /// Redimensionne depuis le milieu d'un BORD, sans garder les
+  /// proportions (la forme se déforme) :
+  /// - (ax, 0), ax = -1 ou 1 : bord gauche / droit → la largeur change ;
+  /// - (0, ay), ay = -1 ou 1 : bord haut / bas → la hauteur change.
+  /// Le bord opposé ne bouge pas.
+  void _resizeEdge(int ax, int ay, Offset delta) {
+    final Rect r = _rect;
+    double left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+
+    if (ax == 1) {
+      // Bord droit : entre (gauche + taille mini) et le bord de la page
+      right = (r.right + delta.dx).clamp(r.left + _minSize, widget.canvasSize.width);
+    } else if (ax == -1) {
+      // Bord gauche : entre 0 et (droite - taille mini)
+      left = (r.left + delta.dx).clamp(0, r.right - _minSize);
+    }
+    if (ay == 1) {
+      // Bord bas
+      bottom = (r.bottom + delta.dy).clamp(r.top + _minSize, widget.canvasSize.height);
+    } else if (ay == -1) {
+      // Bord haut
+      top = (r.top + delta.dy).clamp(0, r.bottom - _minSize);
+    }
+
+    setState(() => _gestureRect = Rect.fromLTRB(left, top, right, bottom));
+  }
+
   /// Fin d'un geste : on remonte la nouvelle position en fractions.
   void _commitGesture() {
     final Rect? r = _gestureRect;
@@ -179,16 +231,7 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
   /// Menu du clic droit, ouvert à la position de la souris.
   void _showContextMenu(TapUpDetails details) {
     widget.onSelect();
-    final Offset p = details.globalPosition;
-    showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(p.dx, p.dy, p.dx, p.dy),
-      items: const [
-        PopupMenuItem(value: 'delete', child: Text('Supprimer')),
-      ],
-    ).then((value) {
-      if (value == 'delete') widget.onDelete();
-    });
+    widget.onContextMenu?.call(details.globalPosition);
   }
 
 
@@ -198,6 +241,11 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
 
   @override
   Widget build(BuildContext context) {
+    // Lecture de fiche, pas de photo choisie : rien à montrer
+    if (!widget.decorated && widget.zone.photoPath == null) {
+      return const SizedBox.shrink();
+    }
+
     final double h = _handleHalf;
 
     // Le widget déborde de h de chaque côté pour que les poignées, à
@@ -212,28 +260,56 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
               child: _buildBody(),
             ),
           ),
-          if (widget.isSelected) ..._buildHandles(),
+          if (widget.isSelected && widget.canEditLayout) ..._buildHandles(),
         ],
       ),
     );
   }
 
-  /// Couleur de la forme dans la template : gris neutre, opaque.
-  static const Color _shapeColor = Color(0xFF9E9E9E); // = Colors.grey
+  /// Couleur de la forme vide : le gris commun des zones photo vides.
+  static const Color _shapeColor = kEmptyPhotoGrey;
 
-  /// La forme en gris + icône photo, avec bordure si sélectionnée.
+  /// La photo si elle est choisie, sinon la forme en gris + icône photo,
+  /// avec bordure si sélectionnée.
   Widget _buildBody() {
     final ColorScheme colors = Theme.of(context).colorScheme;
+    final bool canMove = widget.canEditLayout;
+    final String? photoPath = widget.zone.photoPath;
 
     return GestureDetector(
-      onTap: widget.onSelect,
-      onSecondaryTapUp: _showContextMenu,
-      onPanStart: (_) => widget.onSelect(),
-      onPanUpdate: (d) => _move(d.delta),
-      onPanEnd: (_) => _commitGesture(),
+      // opaque : tout le rectangle capte les clics, même transparent
+      // (cas du contour seul)
+      behavior: HitTestBehavior.opaque,
+      // Template : sélection ; fiche : choix de la photo
+      onTap: canMove ? widget.onSelect : widget.onPickPhoto,
+      onSecondaryTapUp: widget.onContextMenu == null ? null : _showContextMenu,
+      onPanStart: canMove ? (_) => widget.onSelect() : null,
+      onPanUpdate: canMove ? (d) => _move(d.delta) : null,
+      onPanEnd: canMove ? (_) => _commitGesture() : null,
       child: MouseRegion(
-        cursor: widget.isSelected ? SystemMouseCursors.move : SystemMouseCursors.click,
-        child: Container(
+        cursor: !canMove
+            ? (widget.onPickPhoto != null ? SystemMouseCursors.click : MouseCursor.defer)
+            : widget.isSelected
+                ? SystemMouseCursors.move
+                : SystemMouseCursors.click,
+        child: widget.outlineOnly
+            ? _buildOutline(colors)
+            // Photo choisie : déjà découpée selon la forme (PNG transparent),
+            // avec le contour noir autour de la forme
+            : photoPath != null
+                ? _withOutline((tint) => Image.file(
+                    File(photoPath),
+                    fit: BoxFit.fill,
+                    gaplessPlayback: true,
+                    color: tint, // null : la vraie photo
+                    colorBlendMode: BlendMode.srcIn,
+                    // Photo introuvable : image « introuvable » (rien
+                    // pour les copies noires du contour)
+                    errorBuilder: tint == null
+                        ? imageNotFoundBuilder
+                        : (_, _, _) => const SizedBox.shrink(),
+                  ))
+                : Container(
           decoration: widget.isSelected
               ? BoxDecoration(
                   border: Border.all(color: colors.primary, width: 2 * widget.uiScale),
@@ -242,35 +318,26 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // La forme : un masque PNG colorié en gris opaque
+              // La forme : un masque PNG colorié en gris opaque, avec le
+              // contour noir autour
               FutureBuilder<ShapeInfo>(
                 future: _shape,
                 builder: (context, snapshot) {
                   if (!snapshot.hasData) {
-                    return const ColoredBox(color: _shapeColor);
+                    return _withOutline((tint) => ColoredBox(color: tint ?? _shapeColor));
                   }
-                  return Image.memory(
+                  return _withOutline((tint) => Image.memory(
                     snapshot.data!.bytes,
                     fit: BoxFit.fill,
-                    color: _shapeColor,
+                    color: tint ?? _shapeColor,
                     colorBlendMode: BlendMode.srcIn,
                     gaplessPlayback: true, // pas de clignotement au rebuild
-                  );
+                  ));
                 },
               ),
-              // Icône au centre, proportionnelle à la zone
-              Center(
-                child: FractionallySizedBox(
-                  widthFactor: 0.3,
-                  heightFactor: 0.3,
-                  child: FittedBox(
-                    child: Icon(
-                      Icons.add_photo_alternate_outlined,
-                      color: Colors.white.withValues(alpha: 0.9),
-                    ),
-                  ),
-                ),
-              ),
+              // Icône au centre, proportionnelle à la zone (commune à
+              // toutes les zones photo vides)
+              const EmptyPhotoIcon(),
             ],
           ),
         ),
@@ -278,11 +345,62 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
     );
   }
 
-  /// Les 4 poignées de coin (pas de bords : les proportions sont fixes).
+  /// Contour noir fin (≈ 1 px à l'écran) qui suit la FORME de la zone.
+  ///
+  /// Astuce : [image] dessine la forme ; appelée avec une couleur
+  /// ([tint] = noir), elle dessine la même forme toute noire. On pose
+  /// 8 copies noires décalées de 1 px (haut, bas, côtés, diagonales),
+  /// puis la vraie image par-dessus : seul dépasse un liseré noir tout
+  /// autour de la forme, quelle qu'elle soit (rond, étoile, cœur…).
+  ///
+  /// En lecture de fiche ([decorated] false) : PAS de contour, seulement
+  /// l'image.
+  Widget _withOutline(Widget Function(Color? tint) image) {
+    if (!widget.decorated) return image(null);
+
+    // 1 px d'écran, en pixels du canvas (le trait suit le zoom de la page)
+    final double w = widget.uiScale;
+    const List<Offset> directions = [
+      Offset(-1, -1), Offset(0, -1), Offset(1, -1),
+      Offset(-1, 0), /*  centre  */ Offset(1, 0),
+      Offset(-1, 1), Offset(0, 1), Offset(1, 1),
+    ];
+    return Stack(
+      fit: StackFit.expand,
+      clipBehavior: Clip.none, // le liseré dépasse de 1 px : ne pas couper
+      children: [
+        for (final Offset d in directions)
+          Transform.translate(offset: d * w, child: image(Colors.black)),
+        image(null), // la vraie image, au centre
+      ],
+    );
+  }
+
+  /// Contour seul, en pointillés : pour une photo SOUS l'image de fond.
+  /// Le fond la cacherait ; ce contour, dessiné par-dessus le fond, permet
+  /// de la voir et de la sélectionner. Intérieur transparent mais
+  /// cliquable (HitTestBehavior.opaque est sur le GestureDetector parent).
+  Widget _buildOutline(ColorScheme colors) {
+    return CustomPaint(
+      foregroundPainter: DashedBorderPainter(
+        color: widget.isSelected ? colors.primary : Colors.grey.shade700,
+        strokeWidth: (widget.isSelected ? 2 : 1.5) * widget.uiScale,
+        dashLength: 6 * widget.uiScale,
+      ),
+      child: const SizedBox.expand(),
+    );
+  }
+
+  /// Les 8 poignées : 4 coins (proportions gardées) et 4 milieux de bord
+  /// (déformation). (ax, ay) : -1 = gauche / haut, 0 = milieu,
+  /// 1 = droite / bas.
   List<Widget> _buildHandles() {
-    const List<(int, int)> corners = [(-1, -1), (1, -1), (-1, 1), (1, 1)];
+    const List<(int, int)> handles = [
+      (-1, -1), (1, -1), (-1, 1), (1, 1), // coins
+      (0, -1), (0, 1), (-1, 0), (1, 0), //   bords : haut, bas, gauche, droite
+    ];
     return [
-      for (final (ax, ay) in corners)
+      for (final (ax, ay) in handles)
         Positioned.fill(
           child: Align(
             alignment: Alignment(ax.toDouble(), ay.toDouble()),
@@ -293,18 +411,23 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
   }
 
   /// Une poignée : petit carré blanc bordé, avec le curseur adapté.
+  /// Coin (ax et ay non nuls) : proportions gardées ; bord : déformation.
   Widget _buildHandle(int ax, int ay) {
     final double size = 2 * _handleHalf;
     final ColorScheme colors = Theme.of(context).colorScheme;
+    final bool corner = ax != 0 && ay != 0;
 
     return GestureDetector(
-      onPanUpdate: (d) => _resize(ax, ay, d.delta),
+      onPanUpdate: (d) =>
+          corner ? _resize(ax, ay, d.delta) : _resizeEdge(ax, ay, d.delta),
       onPanEnd: (_) => _commitGesture(),
       child: MouseRegion(
-        // Haut-gauche/bas-droite ou haut-droite/bas-gauche
-        cursor: ax == ay
-            ? SystemMouseCursors.resizeUpLeftDownRight
-            : SystemMouseCursors.resizeUpRightDownLeft,
+        // Coins : diagonales ; bords : flèche gauche-droite ou haut-bas
+        cursor: !corner
+            ? (ax != 0 ? SystemMouseCursors.resizeLeftRight : SystemMouseCursors.resizeUpDown)
+            : ax == ay
+                ? SystemMouseCursors.resizeUpLeftDownRight
+                : SystemMouseCursors.resizeUpRightDownLeft,
         child: Container(
           width: size,
           height: size,
