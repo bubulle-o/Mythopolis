@@ -16,7 +16,9 @@ typedef Backlink = ({String id, String name, String kind});
 /// - le texte d'une note → « Note : nom » ;
 /// - une zone de texte d'une page de fiche → « Fiche : nom » ;
 /// - un champ d'une rubrique → « Rubrique : nom » ;
-/// - la bulle d'un pin → « Carte : nom ».
+/// - la bulle d'un pin → « Carte : nom » ;
+/// - le texte d'une scène → « Scène : nom » (une scène cite aussi sa note
+///   liée, son lieu et les liens de ses participants).
 /// (Les templates ne comptent pas : ce ne sont pas des objets rangés.)
 class BacklinkService {
 
@@ -25,7 +27,7 @@ class BacklinkService {
   BacklinkService._internal();
 
   /// Les objets qui citent l'objet [id] : notes, puis fiches, puis
-  /// rubriques, puis cartes, chaque groupe de A à Z. L'objet lui-même n'est jamais dans
+  /// rubriques, cartes, puis scènes, chaque groupe de A à Z. L'objet lui-même n'est jamais dans
   /// la liste (une note qui a un lien vers elle-même).
   Future<List<Backlink>> citing(String id) async {
     final db = await DatabaseHelper().database;
@@ -68,6 +70,18 @@ class BacklinkService {
       ORDER BY rubrics.name COLLATE NOCASE
     ''', [needle, id]);
 
+    // ── Scènes : leur texte, leur note liée, leur lieu, ou leurs
+    //    participants (liens, et texte de l'effet) ──
+    final scenes = await db.rawQuery('''
+      SELECT id, name FROM scenes
+      WHERE (instr(content, ?) > 0 OR noteId = ? OR placeTarget = ? OR id IN (
+          SELECT p.sceneId FROM sceneParticipants p
+          LEFT JOIN sceneParticipantLinks l ON l.participantId = p.id
+          WHERE l.objectId = ? OR instr(p.effect, ?) > 0))
+        AND id != ?
+      ORDER BY name COLLATE NOCASE
+    ''', [needle, id, id, id, needle, id]);
+
     /// Lignes de la base → rétroliens du type [kind].
     List<Backlink> toLinks(List<Map<String, Object?>> rows, String kind) => [
           for (final row in rows)
@@ -79,6 +93,7 @@ class BacklinkService {
       ...toLinks(sheets, 'Fiche'),
       ...toLinks(rubrics, 'Rubrique'),
       ...toLinks(maps, 'Carte'),
+      ...toLinks(scenes, 'Scène'),
     ];
   }
 }

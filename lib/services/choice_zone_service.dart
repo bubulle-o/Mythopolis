@@ -7,6 +7,7 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/rubric_template_service.dart' show ChoiceImage;
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Service responsable des menus déroulants posés sur une page (table
@@ -194,7 +195,7 @@ class ChoiceZoneService {
   /// Prochain numéro d'ID libre de [table] (1 si elle est vide).
   static Future<int> _nextNumber(DatabaseExecutor db, String table, String prefix) async {
     final String? lastId =
-        (await db.rawQuery('SELECT MAX(id) AS id FROM $table')).first['id'] as String?;
+        (await db.rawQuery('SELECT MAX(id) AS id FROM $table $notTutorial')).first['id'] as String?;
     return lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
   }
 

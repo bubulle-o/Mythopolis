@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/services/chronology_import.dart';
 import 'package:mythopolis/services/export_service.dart';
 import 'package:mythopolis/services/import_service.dart';
 import 'package:path/path.dart' as p;
@@ -31,6 +32,17 @@ import 'package:mythopolis/providers/sheet_provider.dart';
 import 'package:mythopolis/providers/sheet_template_provider.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/screens/widgets/object_menu.dart';
+import 'package:mythopolis/screens/widgets/pick_image.dart';
+import 'package:mythopolis/models/timeline.dart';
+import 'package:mythopolis/screens/widgets/scene_timelines_dialog.dart';
+import 'package:mythopolis/screens/widgets/timeline_dialog.dart';
+import 'package:mythopolis/services/timeline_service.dart';
+import 'package:mythopolis/models/scene.dart';
+import 'package:mythopolis/providers/scene_provider.dart';
+import 'package:mythopolis/services/scene_field_service.dart';
+import 'package:mythopolis/services/scene_participant_service.dart';
+import 'package:mythopolis/services/scene_service.dart';
+import 'package:mythopolis/screens/widgets/event_icon.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
 import 'package:provider/provider.dart';
 
@@ -50,7 +62,8 @@ import 'package:provider/provider.dart';
 ///
 /// Actions selon le type :
 /// - dossier : Renommer, Déplacer, Supprimer ;
-/// - note, fiche, carte : Renommer, Déplacer, Dupliquer, Supprimer ;
+/// - note, fiche, rubrique, carte, scène : Renommer, Déplacer, Dupliquer,
+///   Supprimer (et, pour une scène : Changer de frises) ;
 /// - template (de fiche ou de rubrique) : Renommer, Dupliquer, Supprimer
 ///   (pas rangée en dossier).
 Future<void> showItemMenu(
@@ -95,6 +108,17 @@ Future<void> showItemMenu(
         (icon: Icons.copy, label: 'Dupliquer', onTap: run(() => _duplicateMap(context, m))),
         (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteMap(context, m))),
       ],
+    final Scene s => [
+        (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameScene(context, s))),
+        (icon: Icons.drive_file_move, label: 'Déplacer', onTap: run(() => _moveScene(context, s))),
+        (icon: Icons.copy, label: 'Dupliquer', onTap: run(() => _duplicateScene(context, s))),
+        (
+          icon: timelineIcon,
+          label: 'Changer de frises',
+          onTap: run(() => _tryOrShow(context, () => showSceneTimelines(context, s))),
+        ),
+        (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteScene(context, s))),
+      ],
     final SheetTemplate t => [
         (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameTemplate(context, t))),
         (icon: Icons.copy, label: 'Dupliquer', onTap: run(() => _duplicateTemplate(context, t))),
@@ -110,10 +134,20 @@ Future<void> showItemMenu(
         (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameDictionary(context, d))),
         (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteDictionary(context, d))),
       ],
-    // Calendrier : pareil (son export viendra plus tard)
+    // Calendrier : pareil
     final Calendar c => [
         (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameCalendar(context, c))),
         (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteCalendar(context, c))),
+      ],
+    // Frise : pareil, avec son calendrier en plus
+    final Timeline t => [
+        (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameTimeline(context, t))),
+        (
+          icon: calendarIcon,
+          label: 'Changer de calendrier',
+          onTap: run(() => TimelineDialog.show(context, timeline: t)),
+        ),
+        (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteTimeline(context, t))),
       ],
     _ => <MenuAction>[],
   };
@@ -128,6 +162,9 @@ Future<void> showItemMenu(
     final SheetTemplate t => (id: t.id, name: t.name),
     final RubricTemplate t => (id: t.id, name: t.name),
     final Dictionary d => (id: d.id, name: d.name),
+    final Scene s => (id: s.id, name: s.name),
+    final Calendar c => (id: c.id, name: c.name),
+    final Timeline t => (id: t.id, name: t.name),
     _ => null,
   };
   final List<MenuAction> bottomActions = [
@@ -153,6 +190,9 @@ Future<void> showItemMenu(
       case final MapModel m:
         // Carte : une seule couleur, celle de la boussole
         await context.read<MapProvider>().setIconStyle(m, style);
+      case final Scene s:
+        // Scène : une seule couleur, pour l'icône et la frise
+        await context.read<SceneProvider>().setColor(s, style.colors.first);
       case final SheetTemplate t:
         // Template : une seule couleur, celle du canva
         await context.read<SheetTemplateProvider>().setCanvasColor(t.id, style.colors.first);
@@ -165,6 +205,9 @@ Future<void> showItemMenu(
       case final Calendar c:
         // Calendrier : une seule couleur, celle de l'icône
         await CalendarService().setColor(c.id, style.colors.first);
+      case final Timeline t:
+        // Frise : une seule couleur, la sienne
+        await TimelineService().setColor(t.id, style.colors.first);
     }
     onChanged?.call();
   }
@@ -179,7 +222,45 @@ Future<void> showItemMenu(
     kind: kindOf(item),
     style: styleOf(item),
     onStyleChanged: saveStyle,
+    // Scène : son image personnelle, dans l'icône et sur la frise
+    image: item is Scene
+        ? (
+            path: item.timelineImagePath,
+            pick: () => _pickSceneImage(context, item, onChanged),
+            remove: () async {
+              await context.read<SceneProvider>().removeImage(item);
+              onChanged?.call();
+            },
+          )
+        : null,
+    // … et son icône, dans les calendriers et sur la frise
+    onPickIcon: item is Scene ? () => _pickSceneIcon(context, item.id, onChanged) : null,
   );
+}
+
+/// Choisit et enregistre l'icône de la scène [id]. (Elle est relue : sa
+/// couleur a pu changer depuis que le menu est ouvert.)
+Future<void> _pickSceneIcon(BuildContext context, String id, VoidCallback? onChanged) async {
+  final Scene scene = await SceneService().loadScene(id);
+  if (!context.mounted) return;
+  final picked = await showSceneIconPicker(context, scene);
+  if (picked == null || !context.mounted) return; // annulé
+  await context.read<SceneProvider>().setIcon(scene, picked.icon);
+  onChanged?.call();
+}
+
+/// Choisit et enregistre l'image de [scene]. Retourne son chemin (null :
+/// annulé, ou image illisible : un message le dit).
+Future<String?> _pickSceneImage(
+    BuildContext context, Scene scene, VoidCallback? onChanged) async {
+  final picked = await pickSceneImage(context);
+  if (picked == null || !context.mounted) return null;
+  String? path;
+  await _tryOrShow(context, () async {
+    path = await context.read<SceneProvider>().setImage(scene, picked.path, picked.crop);
+  });
+  onChanged?.call();
+  return path;
 }
 
 
@@ -227,6 +308,56 @@ Future<void> _exportItem(BuildContext context, String id, String name) async {
   }
 }
 
+/// Import : le calendrier [name] existe déjà ici. Utiliser celui d'ici
+/// (seulement si [isSame] : mêmes réglages), ou ajouter celui du fichier
+/// sous le nom [newName] ? null = annuler l'import.
+Future<CalendarChoice?> askCalendarChoice(BuildContext context, String name,
+    {required bool isSame, required String newName}) {
+  return showDialog<CalendarChoice>(
+    context: context,
+    builder: (dialogContext) => FramedDialog(
+      title: const Text('Calendrier déjà présent'),
+      content: Text(isSame
+          ? 'Tu as déjà un calendrier « $name », avec les mêmes réglages. Utiliser '
+              'le tien, ou ajouter celui du fichier sous le nom « $newName » ?'
+          : 'Tu as déjà un calendrier « $name », mais ses réglages ou ses associations '
+              'sont différents. Celui du fichier sera ajouté sous le nom « $newName ».'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Annuler'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, CalendarChoice.create),
+          child: const Text('Ajouter'),
+        ),
+        if (isSame)
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, CalendarChoice.use),
+            child: const Text('Utiliser le mien'),
+          ),
+      ],
+    ),
+  );
+}
+
+/// Import d'une frise depuis l'accueil : dans quel dossier ranger ses
+/// scènes ? null = annuler l'import.
+Future<String?> askScenesFolder(BuildContext context, String timeline) async {
+  String? chosen;
+  await _showMoveDialog(
+    context,
+    title: 'Où ranger les scènes de « $timeline » ?',
+    confirm: 'Importer',
+    current: null,
+    onMove: (destination) async {
+      if (destination == null) throw Exception('Choisis un dossier.');
+      chosen = destination;
+    },
+  );
+  return chosen;
+}
+
 /// « Importer » (fenêtre « Ajouter ») : choix d'un fichier .mytho, puis
 /// import dans le dossier [destination] (null = accueil, voir
 /// ImportService). Retourne true si quelque chose a été importé (l'écran
@@ -250,8 +381,16 @@ Future<bool> importFromFile(BuildContext context, String? destination) async {
 
   messenger.showSnackBar(const SnackBar(content: Text('Import en cours…')));
   try {
-    final String name = await ImportService().importFile(await picked.readAsBytes(), destination);
+    // (Écran fermé pendant une question : comme si l'on annulait)
+    final String? name = await ImportService().importFile(await picked.readAsBytes(), destination, (
+      calendar: (name, {required isSame, required newName}) async => context.mounted
+          ? askCalendarChoice(context, name, isSame: isSame, newName: newName)
+          : null,
+      folder: (timeline) async =>
+          context.mounted ? askScenesFolder(context, timeline) : null,
+    ));
     messenger.hideCurrentSnackBar();
+    if (name == null) return false; // annulé
     messenger.showSnackBar(SnackBar(content: Text('« $name » importé.')));
     return true;
   } catch (e) {
@@ -385,8 +524,11 @@ Future<void> _showDeleteDialog(
 /// [excludeId] : dossier à cacher avec tout son contenu (on ne déplace
 /// pas un dossier dans lui-même). [allowRoot] : propose aussi « Bureau »
 /// (la racine, null). [onMove] reçoit la destination choisie.
+/// ([title] et [confirm] changent quand elle sert à autre chose que déplacer.)
 Future<void> _showMoveDialog(
   BuildContext context, {
+  String title = 'Déplacer vers...',
+  String confirm = 'Déplacer',
   required String? current,
   String? excludeId,
   bool allowRoot = false,
@@ -411,7 +553,7 @@ Future<void> _showMoveDialog(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setState) => FramedDialog(
-        title: const Text('Déplacer vers...'),
+        title: Text(title),
         content: SizedBox(
           width: 300,
           height: 400,
@@ -447,7 +589,7 @@ Future<void> _showMoveDialog(
             builder: (context, _) => TextButton(
               onPressed:
                   cooldown.isBlocked ? null : () => cooldown.run(() => move(dialogContext)),
-              child: const Text('Déplacer'),
+              child: Text(confirm),
             ),
           ),
         ],
@@ -647,8 +789,42 @@ Future<void> _duplicateMap(BuildContext context, MapModel map) =>
 Future<void> _deleteMap(BuildContext context, MapModel map) => _showDeleteDialog(
       context,
       title: 'Supprimer cette carte ?',
-      message: 'Ses pins seront supprimés aussi. Cette action est irréversible.',
+      message: 'Ses épingles seront supprimées aussi. Cette action est irréversible.',
       onConfirm: () => context.read<MapProvider>().deleteMap(map),
+    );
+
+
+//////////////////////////////////////////////////////
+//                     SCÈNES                       //
+//////////////////////////////////////////////////////
+
+Future<void> _renameScene(BuildContext context, Scene scene) => _showTextDialog(
+      context,
+      title: 'Renommer la scène',
+      hint: 'Nouveau nom',
+      confirm: 'Renommer',
+      initial: scene.name, // prérempli avec le nom actuel
+      onSubmit: (name) => context.read<SceneProvider>().renameScene(scene, name),
+    );
+
+Future<void> _moveScene(BuildContext context, Scene scene) => _showMoveDialog(
+      context,
+      current: scene.parentFolder,
+      onMove: (destination) async {
+        if (destination == null) return;
+        await context.read<SceneProvider>().moveScene(scene, destination);
+      },
+    );
+
+/// Copie « nom (copie) » de la scène, même dossier et mêmes frises.
+Future<void> _duplicateScene(BuildContext context, Scene scene) =>
+    _tryOrShow(context, () => context.read<SceneProvider>().duplicateScene(scene));
+
+Future<void> _deleteScene(BuildContext context, Scene scene) => _showDeleteDialog(
+      context,
+      title: 'Supprimer cette scène ?',
+      message: 'Elle disparaîtra aussi de ses frises. Cette action est irréversible.',
+      onConfirm: () => context.read<SceneProvider>().deleteScene(scene),
     );
 
 
@@ -754,19 +930,60 @@ Future<void> _renameCalendar(BuildContext context, Calendar calendar) => _showTe
     );
 
 /// Supprime le calendrier, avec sa semaine et ses mois. Prévient si des
-/// dates de rubriques l'utilisent : elles seront vidées.
+/// dates de rubriques ou de l'encadré de scènes l'utilisent (elles seront
+/// vidées), et s'il a des frises (elles restent, sans calendrier).
 Future<void> _deleteCalendar(BuildContext context, Calendar calendar) async {
   final int dates = await RubricDateService().countDates(calendar.id);
+  // (Dans l'encadré : les lignes Date et les naissances des participants)
+  final int fields = await SceneFieldService().countDates(calendar.id) +
+      await SceneParticipantService().countBirthDays(calendar.id);
+  final List<Timeline> timelines = await TimelineService().getTimelinesOf(calendar.id);
   if (!context.mounted) return;
+  final String names = timelines.map((t) => '« ${t.name} »').join(', ');
+  final String timelineWarning = switch (timelines.length) {
+    0 => '',
+    1 => "La frise $names restera, mais n'aura plus de calendrier. ",
+    _ => "Les frises $names resteront, mais n'auront plus de calendrier. ",
+  };
   final String warning = switch (dates) {
     0 => '',
     1 => '1 date de rubrique utilise ce calendrier : elle sera effacée. ',
     _ => '$dates dates de rubriques utilisent ce calendrier : elles seront effacées. ',
   };
+  final String fieldWarning = switch (fields) {
+    0 => '',
+    1 => "1 date dans l'encadré d'une scène utilise ce calendrier : elle sera effacée. ",
+    _ => "$fields dates dans l'encadré de scènes utilisent ce calendrier : elles seront "
+        'effacées. ',
+  };
   await _showDeleteDialog(
     context,
     title: 'Supprimer ce calendrier ?',
-    message: '${warning}Cette action est irréversible.',
+    message: '$warning$fieldWarning${timelineWarning}Cette action est irréversible.',
     onConfirm: () => CalendarService().deleteCalendar(calendar.id),
   );
 }
+
+
+//////////////////////////////////////////////////////
+//                     FRISES                       //
+//////////////////////////////////////////////////////
+
+/// Un nom déjà pris par une autre frise est refusé par le service.
+Future<void> _renameTimeline(BuildContext context, Timeline timeline) => _showTextDialog(
+      context,
+      title: 'Renommer la frise',
+      hint: 'Nouveau nom',
+      confirm: 'Renommer',
+      initial: timeline.name, // prérempli avec le nom actuel
+      onSubmit: (name) => TimelineService().renameTimeline(timeline.id, name),
+    );
+
+/// Supprime la frise (jamais ses scènes, qui sont dans les dossiers).
+Future<void> _deleteTimeline(BuildContext context, Timeline timeline) => _showDeleteDialog(
+      context,
+      title: 'Supprimer cette frise ?',
+      message: 'Ses scènes resteront dans leurs dossiers, mais leurs positions sur cette '
+          'frise (avant, après…) seront perdues. Cette action est irréversible.',
+      onConfirm: () => TimelineService().deleteTimeline(timeline.id),
+    );

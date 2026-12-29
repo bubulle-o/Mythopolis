@@ -1,6 +1,7 @@
 import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/models/calendar_link.dart';
 import 'package:mythopolis/services/calendar_service.dart';
+import 'package:mythopolis/services/timeline_rules.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:sqflite/sqflite.dart';
@@ -32,19 +33,25 @@ class CalendarLinkService {
 
   /// Les calendriers autour de [id]. Tout est relu et recalculé : si les
   /// réglages d'un calendrier ont changé, les correspondances suivent.
-  Future<CalendarNetwork> loadNetwork(String id) async {
+  /// [on] : la transaction en cours, s'il y en a une.
+  Future<CalendarNetwork> loadNetwork(String id, {DatabaseExecutor? on}) async {
+    final DatabaseExecutor db = on ?? await DatabaseHelper().database;
     // Tous les calendriers (de A à Z) et tous les liens
     final Map<String, CalendarWithMath> all = {
-      for (final Calendar calendar in await CalendarService().getAllCalendars())
+      for (final Calendar calendar in await CalendarService().getAllCalendars(on: db))
         calendar.id: (
           calendar: calendar,
-          calendarMath: CalendarMath(await CalendarService().loadSettings(calendar.id)),
+          calendarMath: CalendarMath(await CalendarService().loadSettings(calendar.id, on: db)),
         ),
     };
-    final db = await DatabaseHelper().database;
-    final List<CalendarLink> links =
-        (await db.query('calendarLinks')).map(CalendarLink.fromMap).toList();
+    return networkOf(id, all, (await db.query('calendarLinks')).map(CalendarLink.fromMap).toList());
+  }
 
+  /// Comme [loadNetwork], mais parmi les calendriers [all] (ID → calendrier)
+  /// et les associations [links] qu'on donne (l'import les lit dans son
+  /// fichier).
+  static CalendarNetwork networkOf(
+      String id, Map<String, CalendarWithMath> all, List<CalendarLink> links) {
     /// Heures écoulées depuis l'an 1 du calendrier [calendarId] à la date
     /// commune de [link].
     int hoursAt(CalendarLink link, String calendarId) {
@@ -133,8 +140,10 @@ class CalendarLinkService {
     await db.insert('calendarLinks', link.toMap());
   }
 
-  /// Supprime l'association [link] (des deux côtés).
+  /// Supprime l'association [link] (des deux côtés). Refusé si cela sépare
+  /// des frises qui partagent une scène (voir TimelineRules).
   Future<void> deleteLink(CalendarLink link) async {
+    await TimelineRules.check(withoutLink: link);
     final db = await DatabaseHelper().database;
     await db.delete('calendarLinks',
         where: 'calendarA = ? AND calendarB = ?', whereArgs: [link.calendarA, link.calendarB]);

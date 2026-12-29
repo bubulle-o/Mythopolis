@@ -1,7 +1,13 @@
 import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/rubric_date_service.dart';
+import 'package:mythopolis/services/scene_field_service.dart';
+import 'package:mythopolis/services/scene_participant_service.dart';
+import 'package:mythopolis/services/scene_time_rules.dart';
+import 'package:mythopolis/services/scene_time_service.dart';
+import 'package:mythopolis/services/timeline_rules.dart';
 import 'package:mythopolis/utils/sorting.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Service des calendriers : créer, lire, renommer, colorier, supprimer.
@@ -20,25 +26,41 @@ class CalendarService {
   //////////////////////////////////////////////////////
 
   /// Tous les calendriers, de A à Z (sans tenir compte des majuscules ni
-  /// des accents).
-  Future<List<Calendar>> getAllCalendars() async {
-    final db = await DatabaseHelper().database;
+  /// des accents). [on] : la transaction en cours, s'il y en a une.
+  Future<List<Calendar>> getAllCalendars({DatabaseExecutor? on}) async {
+    final DatabaseExecutor db = on ?? await DatabaseHelper().database;
     final rows = await db.query('calendars');
     return rows.map(Calendar.fromMap).toList()
       ..sort((a, b) => compareText(a.name, b.name));
   }
 
   /// Tous les réglages du calendrier [id]. Erreur s'il n'existe plus.
-  Future<CalendarSettings> loadSettings(String id) async {
-    final db = await DatabaseHelper().database;
+  /// [on] : la transaction en cours, s'il y en a une.
+  Future<CalendarSettings> loadSettings(String id, {DatabaseExecutor? on}) async {
+    final DatabaseExecutor db = on ?? await DatabaseHelper().database;
     final rows = await db.query('calendars', where: 'id = ?', whereArgs: [id]);
     if (rows.isEmpty) throw Exception("Ce calendrier n'existe plus.");
-    final Map<String, Object?> row = rows.first;
+    return settingsFrom(rows.first, {
+      for (final MapEntry(key: table, value: order) in lineTables.entries)
+        table: await db.query(table, where: 'parentCalendar = ?', whereArgs: [id], orderBy: order),
+    });
+  }
 
-    /// Les lignes d'une des tables du calendrier, dans l'ordre [orderBy].
-    Future<List<Map<String, Object?>>> linesOf(String table, String orderBy) =>
-        db.query(table, where: 'parentCalendar = ?', whereArgs: [id], orderBy: orderBy);
+  /// Les tables des réglages d'un calendrier (en plus de la sienne), et la
+  /// colonne qui donne l'ordre de leurs lignes.
+  static const Map<String, String> lineTables = {
+    'calendarWeekdays': 'position',
+    'calendarWeekNames': 'position',
+    'calendarMonths': 'position',
+    'calendarEras': 'startYear',
+    'calendarSeasons': 'position',
+  };
 
+  /// Les réglages d'après les lignes de la base (ou d'un fichier importé) :
+  /// [row] = le calendrier ; [lines] = ses lignes, dans l'ordre, pour chaque
+  /// table de [lineTables].
+  static CalendarSettings settingsFrom(
+      Map<String, Object?> row, Map<String, List<Map<String, Object?>>> lines) {
     final int? leapEvery = row['leapEvery'] as int?;
     return CalendarSettings(
       hoursPerDay: row['hoursPerDay'] as int,
@@ -46,8 +68,7 @@ class CalendarService {
       weekRestarts: row['weekRestarts'] == 1,
       hasWeekNames: row['hasWeekNames'] == 1,
       weekNames: [
-        for (final line in await linesOf('calendarWeekNames', 'position'))
-          line['name'] as String,
+        for (final line in lines['calendarWeekNames']!) line['name'] as String,
       ],
       leapRule: leapEvery == null
           ? null
@@ -58,11 +79,11 @@ class CalendarService {
             ),
       nameBeforeYearOne: row['nameBeforeYearOne'] as String,
       weekdays: [
-        for (final line in await linesOf('calendarWeekdays', 'position'))
+        for (final line in lines['calendarWeekdays']!)
           CalendarWeekday(line['name'] as String),
       ],
       months: [
-        for (final line in await linesOf('calendarMonths', 'position'))
+        for (final line in lines['calendarMonths']!)
           CalendarMonth(
             id: line['monthId'] as int,
             name: line['name'] as String,
@@ -75,11 +96,11 @@ class CalendarService {
           ),
       ],
       eras: [
-        for (final line in await linesOf('calendarEras', 'startYear'))
+        for (final line in lines['calendarEras']!)
           CalendarEra(name: line['name'] as String, startYear: line['startYear'] as int),
       ],
       seasons: [
-        for (final line in await linesOf('calendarSeasons', 'position'))
+        for (final line in lines['calendarSeasons']!)
           CalendarSeason(
             name: line['name'] as String,
             color: line['color'] as int,
@@ -195,9 +216,15 @@ class CalendarService {
   /// Enregistre tous les réglages du calendrier [id]. Le plus simple : on
   /// efface sa semaine, ses mois, ses ères et ses saisons, puis on les
   /// réécrit (tout ou rien : jamais de calendrier à moitié enregistré).
-  Future<void> saveSettings(String id, CalendarSettings settings) async {
-    final db = await DatabaseHelper().database;
-    await db.transaction((txn) async {
+  /// Refusé si les scènes datées se contrediraient alors (voir
+  /// SceneTimeRules). [removedMonth] : un mois vient d'être supprimé, les
+  /// dates de scènes qui y étaient passent dans un autre.
+  Future<void> saveSettings(String id, CalendarSettings settings,
+      {MonthMove? removedMonth}) async {
+    await SceneTimeRules.apply((txn) async {
+      if (removedMonth != null) {
+        await SceneTimeService().moveOutOfMonth(txn, id, removedMonth);
+      }
       final Batch batch = txn.batch();
       batch.update('calendars', settings.toMap(), where: 'id = ?', whereArgs: [id]);
       for (final String table in [
@@ -226,11 +253,21 @@ class CalendarService {
 
   /// Supprime le calendrier [id]. Sa semaine, ses mois, ses ères et ses
   /// saisons partent avec lui (ON DELETE CASCADE). Les dates des rubriques
-  /// qui l'utilisaient sont vidées.
+  /// et de l'encadré des scènes qui l'utilisaient sont vidées. Refusé si des
+  /// scènes y ont leur date, ou si cela sépare des frises qui partagent une
+  /// scène (voir TimelineRules).
   Future<void> deleteCalendar(String id) async {
+    final List<String> scenes = await SceneTimeService().getDatedScenes(id);
+    if (scenes.isNotEmpty) {
+      throw Exception('Impossible : la date de ces scènes utilise ce calendrier : '
+          '${scenes.map((name) => '« $name »').join(', ')}.');
+    }
+    await TimelineRules.check(withoutCalendar: id);
     final db = await DatabaseHelper().database;
     await db.transaction((txn) async {
       await RubricDateService().clearDates(txn, id);
+      await SceneFieldService().clearDates(txn, id);
+      await SceneParticipantService().clearBirthDays(txn, id);
       await txn.delete('calendars', where: 'id = ?', whereArgs: [id]);
     });
   }
@@ -261,7 +298,7 @@ class CalendarService {
     const String prefix = 'calendar_';
     final db = await DatabaseHelper().database;
     final String? lastId =
-        (await db.rawQuery('SELECT MAX(id) AS last FROM calendars')).first['last'] as String?;
+        (await db.rawQuery('SELECT MAX(id) AS last FROM calendars $notTutorial')).first['last'] as String?;
     final int nextId = lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
     return prefix + nextId.toString().padLeft(5, '0');
   }

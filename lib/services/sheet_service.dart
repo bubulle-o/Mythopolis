@@ -12,6 +12,7 @@ import 'package:mythopolis/services/sheet_template_service.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service responsable des opérations CRUD sur les fiches.
 ///
@@ -78,7 +79,7 @@ class SheetService {
   /// Génère un ID unique incrémental au format "sheet_00001".
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    final String? lastId = (await db.rawQuery('SELECT MAX(id) FROM sheets'))
+    final String? lastId = (await db.rawQuery('SELECT MAX(id) FROM sheets $notTutorial'))
         .first['MAX(id)'] as String?;
     final int nextId =
         lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;

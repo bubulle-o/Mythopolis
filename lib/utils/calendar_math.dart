@@ -395,13 +395,14 @@ class CalendarMath {
     );
   }
 
-  /// Toutes les fois où [event] a lieu entre les jours [first] et [last]
-  /// (une seule au plus s'il n'est pas répété).
+  /// Le premier et le dernier jour de l'année [year].
+  ({int first, int last}) yearDays(int year) =>
+      (first: _firstDayOfYear(year), last: _firstDayOfYear(year + 1) - 1);
+
+  /// Toutes les fois où [event] a lieu entre les jours [first] et [last].
   List<EventSpan> occurrencesOf(CalendarEvent event, int first, int last) {
+    if (event.isBirth) return occurrencesOfLife(lifeOf(event), first, last);
     final EventSpan span = spanOf(event);
-    if (event.repeat == null) {
-      return [if (span.firstDay <= last && span.lastDay >= first) span];
-    }
     final Set<int> skipped = _skippedDays(event);
     // Une fois commencée avant [first] peut durer jusqu'à lui
     final int from = first - (span.lastDay - span.firstDay);
@@ -415,6 +416,7 @@ class CalendarMath {
   /// Reste-t-il au moins une fois où [event] a lieu ? (Toutes ont pu être
   /// supprimées une à une.)
   bool hasOccurrence(CalendarEvent event) {
+    if (event.repeat.always) return true; // toutes les années d'avant
     final Set<int> skipped = _skippedDays(event);
     return _starts(event, to: _lastStart(event)).any((day) => !skipped.contains(day));
   }
@@ -428,7 +430,7 @@ class CalendarMath {
 
   /// Le dernier jour où [event] peut recommencer (null : pas de fin).
   int? _lastStart(CalendarEvent event) {
-    final EventRepeat repeat = event.repeat!;
+    final EventRepeat repeat = event.repeat;
     if (repeat.until != null) return dayNumberOfDate(repeat.until!);
     if (repeat.count != null) return _starts(event).take(repeat.count!).last;
     return null;
@@ -437,10 +439,11 @@ class CalendarMath {
   /// Les jours où commence [event], dans l'ordre, du jour [from] (null : la
   /// première fois) au jour [to] (null : sans fin ! à ne lire qu'en partie).
   /// Ne regarde ni la fin de la répétition, ni les fois enlevées.
+  /// « Depuis toujours » : commence même avant la date de l'évènement.
   Iterable<int> _starts(CalendarEvent event, {int? from, int? to}) sync* {
-    final EventRepeat repeat = event.repeat!;
+    final EventRepeat repeat = event.repeat;
     final int start = dayNumberOfDate(event.start);
-    final int begin = math.max(start, from ?? start);
+    final int begin = repeat.always ? from ?? start : math.max(start, from ?? start);
     bool isPast(int day) => to != null && day > to;
 
     switch (repeat.unit) {
@@ -482,8 +485,10 @@ class CalendarMath {
         // Place du début, en comptant les mois (ou les années) sans arrêt
         final int first =
             origin.year * perYear + (monthly ? months.indexOf(origin.entry) : 0);
-        // On démarre au début de l'année de [begin]
-        final int turns = math.max(0, (dateOf(begin).year * perYear - first) ~/ repeat.every);
+        // On démarre au début de l'année de [begin] (« depuis toujours » :
+        // elle peut être avant celle du début, le nombre est négatif)
+        int turns = (dateOf(begin).year * perYear - first) ~/ repeat.every;
+        if (!repeat.always) turns = math.max(0, turns);
         for (int place = first + turns * repeat.every;; place += repeat.every) {
           final int year = _divide(place, perYear);
           final CalendarMonth entry = monthly ? months[place % perYear] : origin.entry;
@@ -496,41 +501,38 @@ class CalendarMath {
     }
   }
 
-  /// La fois [span] d'un évènement répété, détachée des autres : un nouvel
-  /// évènement (sans ID) à ses dates. [withNext] : elle emmène les
-  /// suivantes, et se répète donc encore.
-  CalendarEvent detached(EventSpan span, {required bool withNext}) {
+  /// La fois [span] d'un évènement et toutes les suivantes, détachées des
+  /// précédentes : un nouvel évènement (sans ID), qui commence là. (Même si
+  /// l'ancien existait « depuis toujours ».)
+  CalendarEvent startingAt(EventSpan span) {
     final CalendarEvent event = span.event;
-    final EventRepeat repeat = event.repeat!;
+    final EventRepeat repeat = event.repeat;
     final int start = dayNumberOfDate(event.start);
     final int length = math.max(0, dayNumberOfDate(event.end) - start);
     final int? weekday = weekOf(start).weekday;
     return event.copyWithRepeat(
-      !withNext
-          ? null
-          : EventRepeat(
-              unit: repeat.unit,
-              every: repeat.every,
-              // Le jour du début n'est plus le même : on garde l'ancien
-              weekdays: {...repeat.weekdays, ?weekday},
-              until: repeat.until,
-              // Les fois déjà passées ne comptent plus
-              count: repeat.count == null
-                  ? null
-                  : repeat.count! - _starts(event, to: span.firstDay - 1).length,
-            ),
+      EventRepeat(
+        unit: repeat.unit,
+        every: repeat.every,
+        // Le jour du début n'est plus le même : on garde l'ancien
+        weekdays: {...repeat.weekdays, ?weekday},
+        until: repeat.until,
+        // Les fois déjà passées ne comptent plus
+        count: repeat.count == null
+            ? null
+            : repeat.count! - _starts(event, to: span.firstDay - 1).length,
+      ),
       id: '',
       start: dateAt(span.firstDay),
       end: dateAt(span.firstDay + length),
-      skipped: withNext ? null : const [],
     );
   }
 
-  /// L'évènement répété de [span], sans cette fois-là ([withNext] : ni les
+  /// L'évènement de [span], sans cette fois-là ([withNext] : ni les
   /// suivantes).
   CalendarEvent without(EventSpan span, {required bool withNext}) {
     final CalendarEvent event = span.event;
-    final EventRepeat repeat = event.repeat!;
+    final EventRepeat repeat = event.repeat;
     if (!withNext) {
       return event.copyWithRepeat(repeat, skipped: [...event.skipped, dateAt(span.firstDay)]);
     }
@@ -539,13 +541,14 @@ class CalendarMath {
       every: repeat.every,
       weekdays: repeat.weekdays,
       until: dateAt(span.firstDay - 1), // s'arrête la veille
+      always: repeat.always,
     ));
   }
 
   /// La répétition de [event] en mots : « Toutes les 2 semaines : Lundi,
   /// Jeudi (10 fois) ».
   String repeatLabel(CalendarEvent event) {
-    final EventRepeat repeat = event.repeat!;
+    final EventRepeat repeat = event.repeat;
     final int every = repeat.every;
     String label = switch (repeat.unit) {
       RepeatUnit.day => every == 1 ? 'Chaque jour' : 'Tous les $every jours',
@@ -560,12 +563,67 @@ class CalendarMath {
           if (i == first || repeat.weekdays.contains(i)) settings.weekdays[i].name,
       ].join(', ')}';
     }
+    if (repeat.always) label += ', depuis toujours';
     if (repeat.until != null) {
       label += ' (fin : ${dateLabel(dayNumberOfDate(repeat.until!))})';
     } else if (repeat.count != null) {
       label += ' (${repeat.count} fois)';
     }
     return label;
+  }
+
+
+  //////////////////////////////////////////////////////
+  //         NAISSANCE, ANNIVERSAIRES, MORT           //
+  //////////////////////////////////////////////////////
+
+  /// La naissance et la mort de [event] : deux moments, à minuit.
+  EventLife lifeOf(CalendarEvent event) {
+    EventSpan momentOf(CalendarDate date) {
+      final int day = dayNumberOfDate(date);
+      return EventSpan(event: event, firstDay: day, lastDay: day, from: 0, to: 0);
+    }
+
+    final CalendarDate? death = event.death;
+    return (birth: momentOf(event.start), death: death == null ? null : momentOf(death));
+  }
+
+  /// Ce qu'on montre de [life] entre les jours [first] et [last] : la
+  /// naissance, un anniversaire par an avec l'âge, puis la mort. Le jour de
+  /// la mort et après, plus d'anniversaire.
+  ///
+  /// Les anniversaires suivent CE calendrier, même si la naissance a été
+  /// écrite dans un autre (voir RelatedCalendar.lifeOf) : l'âge se compte
+  /// donc avec ses années à lui.
+  List<EventSpan> occurrencesOfLife(EventLife life, int first, int last) {
+    final EventSpan birth = life.birth;
+    final EventSpan? death = life.death;
+    final CalendarEvent event = birth.event;
+    final born = dateOf(birth.firstDay);
+    bool isShown(int day) => day >= first && day <= last;
+
+    final List<EventSpan> result = [];
+    if (isShown(birth.firstDay)) result.add(birth.titled('Naissance de ${event.name}'));
+    final int lastYear = dateOf(last).year;
+    for (int year = math.max(born.year + 1, dateOf(first).year); year <= lastYear; year++) {
+      // Né un 29 février : le dernier jour du mois les autres années
+      final int day =
+          dayNumberOf(born.entry, year, math.min(born.day, lengthOf(born.entry, year)));
+      if (!isShown(day) || (death != null && day >= death.firstDay)) continue;
+      final int age = year - born.year;
+      result.add(EventSpan(
+        event: event,
+        title: '${event.name} ($age ${age == 1 ? 'an' : 'ans'})',
+        firstDay: day,
+        lastDay: day,
+        from: 0,
+        to: 0,
+      ));
+    }
+    if (death != null && isShown(death.firstDay)) {
+      result.add(death.titled('Mort de ${event.name}'));
+    }
+    return result;
   }
 
 

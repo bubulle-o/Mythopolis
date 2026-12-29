@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/calendar.dart';
+import 'package:mythopolis/screens/widgets/pick_day_button.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 
 
@@ -20,6 +21,15 @@ class CalendarDateFields extends StatefulWidget {
   /// true : on peut aussi choisir un jour hors mois.
   final bool withOutsideDays;
 
+  /// false : juste le jour et le mois (évènement « depuis toujours »).
+  /// L'année reste celle de [initial] ; si le jour n'y existe pas (29
+  /// février), on prend la prochaine année où il existe.
+  final bool withYear;
+
+  /// L'ID du calendrier : une icône, à gauche, l'ouvre pour y choisir le
+  /// jour.
+  final String calendarId;
+
   final ValueChanged<CalendarDate?> onChanged;
 
   const CalendarDateFields({
@@ -27,6 +37,8 @@ class CalendarDateFields extends StatefulWidget {
     required this.calendarMath,
     this.initial,
     this.withOutsideDays = false,
+    this.withYear = true,
+    required this.calendarId,
     required this.onChanged,
   });
 
@@ -65,20 +77,46 @@ class _CalendarDateFieldsState extends State<CalendarDateFields> {
   void _update() {
     final int day = int.tryParse(_day.text) ?? 0;
     final int typedYear = int.tryParse(_year.text) ?? 0;
-    final int year = _before ? 1 - typedYear : typedYear;
+    int year = _before ? 1 - typedYear : typedYear;
+    // Sans année : le jour en plus des années bissextiles est permis. On
+    // cherche une année qui l'a (au plus loin 10 000 ans après)
+    if (!widget.withYear && day == _month.days + 1 && _month.hasLeapDay) {
+      for (int next = year; next < year + 10000; next++) {
+        if (widget.calendarMath.isLeapYear(next)) {
+          year = next;
+          break;
+        }
+      }
+    }
     final int length = widget.calendarMath.lengthOf(_month, year);
     setState(() {
       if (typedYear < 1) {
         _problem = "L'année commence à 1.";
       } else if (day < 1 || day > length) {
         _problem = _month.isMonth
-            ? 'Cette année-là, ${_month.name} va du 1 au $length.'
+            ? '${widget.withYear ? 'Cette année-là, ' : ''}${_month.name} va du 1 au $length.'
             : '« ${_month.name} » ne dure qu\'un jour : le 1.';
       } else {
         _problem = null;
       }
     });
     widget.onChanged(_problem == null ? (year: year, monthId: _month.id, day: day) : null);
+  }
+
+  /// L'année et le mois écrits (null : pas d'année correcte).
+  ({int year, int? monthId})? get _writtenMonth {
+    final int typedYear = int.tryParse(_year.text) ?? 0;
+    if (typedYear < 1) return null;
+    return (year: _before ? 1 - typedYear : typedYear, monthId: _month.id);
+  }
+
+  /// Un jour a été choisi dans le calendrier : remplit les champs.
+  void _fill(CalendarDate date) {
+    _day.text = '${date.day}';
+    _month = _months.firstWhere((month) => month.id == date.monthId);
+    _before = date.year < 1;
+    _year.text = '${_before ? 1 - date.year : date.year}';
+    _update();
   }
 
   @override
@@ -98,6 +136,13 @@ class _CalendarDateFieldsState extends State<CalendarDateFields> {
           children: [
             Row(
               children: [
+                PickDayButton(
+                  calendarId: widget.calendarId,
+                  from: _writtenMonth,
+                  withOutsideDays: widget.withOutsideDays,
+                  onPicked: _fill,
+                ),
+                const SizedBox(width: 4),
                 _buildNumber(_day),
                 const SizedBox(width: 12),
                 Expanded(
@@ -115,18 +160,20 @@ class _CalendarDateFieldsState extends State<CalendarDateFields> {
                     },
                   ),
                 ),
-                const SizedBox(width: 12),
-                const Text('an'),
-                const SizedBox(width: 8),
-                _buildNumber(_year),
-                if (wide) ...[
+                if (widget.withYear) ...[
+                  const SizedBox(width: 12),
+                  const Text('an'),
+                  const SizedBox(width: 8),
+                  _buildNumber(_year),
+                ],
+                if (widget.withYear && wide) ...[
                   const SizedBox(width: 12),
                   Checkbox(value: _before, onChanged: setBefore),
                   Text(beforeLabel),
                 ],
               ],
             ),
-            if (!wide)
+            if (widget.withYear && !wide)
               CheckboxListTile(
                 value: _before,
                 dense: true,

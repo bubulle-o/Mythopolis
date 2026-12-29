@@ -3,6 +3,7 @@ import 'package:mythopolis/models/folder.dart';
 import 'package:mythopolis/models/map_model.dart';
 import 'package:mythopolis/models/note.dart';
 import 'package:mythopolis/models/rubric.dart';
+import 'package:mythopolis/models/scene.dart';
 import 'package:mythopolis/models/sheet.dart';
 import 'package:mythopolis/providers/folder_provider.dart';
 import 'package:mythopolis/providers/note_provider.dart';
@@ -10,6 +11,7 @@ import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/services/map_service.dart';
 import 'package:mythopolis/services/rubric_service.dart';
+import 'package:mythopolis/services/scene_service.dart';
 import 'package:mythopolis/services/sheet_service.dart';
 import 'package:provider/provider.dart';
 
@@ -25,7 +27,8 @@ typedef ObjectNode = ({String id, String name, int depth, Object item});
 
 /// Tous les dossiers, notes, fiches, rubriques et cartes, dans l'ordre de
 /// l'arborescence : le contenu d'un dossier est juste après lui.
-Future<List<ObjectNode>> loadObjectTree(BuildContext context) async {
+/// [withScenes] : aussi les scènes (liens dans les textes).
+Future<List<ObjectNode>> loadObjectTree(BuildContext context, {bool withScenes = false}) async {
   // Providers lus AVANT les attentes (le contexte peut changer pendant)
   final folderProvider = context.read<FolderProvider>();
   final noteProvider = context.read<NoteProvider>();
@@ -35,6 +38,7 @@ Future<List<ObjectNode>> loadObjectTree(BuildContext context) async {
   final List<Sheet> sheets = await SheetService().getAllSheets();
   final List<MapModel> maps = await MapService().getAllMaps();
   final List<Rubric> rubrics = await RubricService().getAllRubrics();
+  final List<Scene> scenes = withScenes ? await SceneService().getAllScenes() : const [];
 
   final List<ObjectNode> result = [];
 
@@ -59,6 +63,11 @@ Future<List<ObjectNode>> loadObjectTree(BuildContext context) async {
     for (final MapModel map in maps) {
       if (map.parentFolder == parentId) {
         result.add((id: map.id, name: map.name, depth: depth, item: map));
+      }
+    }
+    for (final Scene scene in scenes) {
+      if (scene.parentFolder == parentId) {
+        result.add((id: scene.id, name: scene.name, depth: depth, item: scene));
       }
     }
     for (final Folder folder in folders) {
@@ -149,12 +158,19 @@ Future<ObjectNode?> showObjectPicker(
 
 /// Un objet en petit : son icône et son nom, dans une pastille. Un clic
 /// appelle [onTap] ; la croix (si [onRemove] est donné) l'enlève.
+/// [ObjectPill.text] : la même pastille pour un simple texte, sans objet.
 class ObjectPill extends StatelessWidget {
-  final ObjectNode node;
+  final ObjectNode? node;
+  final String text;
   final VoidCallback? onTap;
   final VoidCallback? onRemove;
 
-  const ObjectPill({super.key, required this.node, this.onTap, this.onRemove});
+  ObjectPill({super.key, required ObjectNode this.node, this.onTap, this.onRemove})
+      : text = node.name;
+
+  const ObjectPill.text(this.text, {super.key, this.onRemove})
+      : node = null,
+        onTap = null;
 
   @override
   Widget build(BuildContext context) {
@@ -169,9 +185,11 @@ class ObjectPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              objectIconOf(node.item, size: 20),
-              const SizedBox(width: 6),
-              Flexible(child: Text(node.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (node case final ObjectNode node) ...[
+                objectIconOf(node.item, size: 20),
+                const SizedBox(width: 6),
+              ],
+              Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis)),
               if (onRemove != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 6),

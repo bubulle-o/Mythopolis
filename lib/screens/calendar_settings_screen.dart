@@ -17,6 +17,9 @@ import 'package:mythopolis/screens/widgets/ornate_title.dart';
 import 'package:mythopolis/screens/widgets/pick_image.dart';
 import 'package:mythopolis/services/calendar_service.dart';
 import 'package:mythopolis/services/rubric_date_service.dart';
+import 'package:mythopolis/services/scene_field_service.dart';
+import 'package:mythopolis/services/scene_participant_service.dart';
+import 'package:mythopolis/services/scene_time_service.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
 
@@ -87,17 +90,24 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
   }
 
   /// Tous les changements passent par ici : applique [edit] aux réglages,
-  /// redessine la page, puis enregistre.
-  Future<void> _change(void Function(CalendarSettings settings) edit) async {
+  /// redessine la page, puis enregistre. Retourne false si c'est refusé (des
+  /// scènes datées se contrediraient) : la page reprend alors les réglages
+  /// d'avant. [removedMonth] : voir CalendarService.saveSettings.
+  Future<bool> _change(void Function(CalendarSettings settings) edit,
+      {MonthMove? removedMonth}) async {
     final CalendarSettings settings = _settings!;
     setState(() => edit(settings));
     try {
-      await CalendarService().saveSettings(widget.calendar.id, settings);
+      await CalendarService()
+          .saveSettings(widget.calendar.id, settings, removedMonth: removedMonth);
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Enregistrement impossible : $e')),
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
       );
+      await _load();
+      return false;
     }
   }
 
@@ -406,8 +416,8 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
   /// le premier mois restant qui le reçoit. Les saisons qui y commençaient
   /// passent au 1er jour du mois suivant.
   /// Refusé si la date commune avec un autre calendrier est dans ce mois.
-  /// S'il contient des évènements ou des dates de rubriques : confirmation,
-  /// puis eux aussi passent au 1er jour du mois suivant.
+  /// S'il contient des évènements, des dates de rubriques ou de scènes :
+  /// confirmation, puis eux aussi passent au 1er jour du mois suivant.
   Future<void> _removeMonth(CalendarMonth month) async {
     for (final RelatedCalendar other in _network.related) {
       if (other.link?.dateIn(widget.calendar.id).monthId == month.id) {
@@ -428,18 +438,18 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
     final String calendarId = widget.calendar.id;
     final int count = await CalendarEventService().countInMonth(calendarId, month.id);
     final int dates = await RubricDateService().countDates(calendarId, monthId: month.id);
+    final int scenes = await SceneTimeService().countInMonth(calendarId, month.id);
+    // Dans l'encadré des scènes : les lignes Date et les naissances
+    final int fields = await SceneFieldService().countDates(calendarId, monthId: month.id) +
+        await SceneParticipantService().countBirthDays(calendarId, monthId: month.id);
     if (!mounted) return;
-    if (count > 0 || dates > 0) {
-      if (!await _confirmRemoveMonth(month, next, count, dates)) return;
-      final int yearShift = later == null ? 1 : 0;
-      await CalendarEventService().moveOutOfMonth(calendarId, month.id,
-          nextId: next.id, yearShift: yearShift);
-      await RubricDateService().moveOutOfMonth(calendarId, month.id,
-          nextId: next.id, yearShift: yearShift);
+    if (count > 0 || dates > 0 || scenes > 0 || fields > 0) {
+      if (!await _confirmRemoveMonth(month, next, count, dates, scenes, fields)) return;
       if (!mounted) return;
     }
 
-    await _change((s) {
+    final int yearShift = later == null ? 1 : 0;
+    final bool saved = await _change((s) {
       s.months.remove(month);
       if (month.hasLeapDay) firstMonth.hasLeapDay = true;
       for (final CalendarSeason season in s.seasons) {
@@ -448,13 +458,24 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
           season.day = 1;
         }
       }
-    });
+    }, removedMonth: (monthId: month.id, nextId: next.id, yearShift: yearShift));
+    if (!saved) return; // refusé : le mois est encore là, rien ne bouge
+
+    await CalendarEventService().moveOutOfMonth(calendarId, month.id,
+        nextId: next.id, yearShift: yearShift);
+    await RubricDateService().moveOutOfMonth(calendarId, month.id,
+        nextId: next.id, yearShift: yearShift);
+    await SceneFieldService().moveOutOfMonth(calendarId, month.id,
+        nextId: next.id, yearShift: yearShift);
+    await SceneParticipantService().moveOutOfMonth(calendarId, month.id,
+        nextId: next.id, yearShift: yearShift);
   }
 
   /// Demande s'il faut vraiment supprimer [month], qui contient [count]
-  /// évènements et [dates] dates de rubriques ; ils iront dans [next].
-  Future<bool> _confirmRemoveMonth(
-      CalendarMonth month, CalendarMonth next, int count, int dates) async {
+  /// évènements, [dates] dates de rubriques, la date de [scenes] scènes et
+  /// [fields] dates de leurs lignes personnalisées ; tout ira dans [next].
+  Future<bool> _confirmRemoveMonth(CalendarMonth month, CalendarMonth next, int count,
+      int dates, int scenes, int fields) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => FramedDialog(
@@ -469,6 +490,14 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
             '1 date de rubrique passera au 1er jour de « ${next.name} ».'
           else if (dates > 1)
             '$dates dates de rubriques passeront au 1er jour de « ${next.name} ».',
+          if (scenes == 1)
+            'La date d\'1 scène passera dans « ${next.name} ».'
+          else if (scenes > 1)
+            'Les dates de $scenes scènes passeront dans « ${next.name} ».',
+          if (fields == 1)
+            "1 date dans l'encadré d'une scène passera au 1er jour de « ${next.name} »."
+          else if (fields > 1)
+            "$fields dates dans l'encadré de scènes passeront au 1er jour de « ${next.name} ».",
         ].join('\n')),
         actions: [
           TextButton(
@@ -796,7 +825,16 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
   }
 
   Future<void> _removeLink(CalendarLink link) async {
-    await CalendarLinkService().deleteLink(link);
+    try {
+      await CalendarLinkService().deleteLink(link);
+    } catch (e) {
+      // Refusé : des frises de ces calendriers partagent une scène
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+      return;
+    }
     await _loadNetwork();
   }
 

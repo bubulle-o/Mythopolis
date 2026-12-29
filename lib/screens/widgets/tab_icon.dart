@@ -13,7 +13,9 @@ import 'package:mythopolis/screens/widgets/object_icons.dart';
 /// - [TabIcon.folder] : l'icône dossier par défaut de l'appli ;
 /// - [TabIcon.flutter] : une icône Flutter (PROVISOIRE : dictionnaires).
 ///
-/// Elle remplit la place que lui donne le ruban, sans être déformée.
+/// Elle remplit la place que lui donne le ruban, sans être déformée. Une image
+/// qui paraît trop grosse ou mal centrée se règle avec [scale] et [shift] ;
+/// trop large ou trop basse, avec [stretchX] et [stretchY].
 class TabIcon extends StatelessWidget {
   /// Le violet foncé des icônes (celui des anciens rubans).
   static const Color color = Color(0xFF313575);
@@ -21,24 +23,45 @@ class TabIcon extends StatelessWidget {
   /// Nom de l'image dans lib/graphism/onglet/ (null = pas une image).
   final String? asset;
 
-  /// Image blanche / grise à colorier en violet ? (Non pour les livres
-  /// des notes, qui ont déjà leurs couleurs.)
-  final bool tinted;
-
   /// Icône Flutter (null = pas une icône Flutter).
   final IconData? icon;
 
-  const TabIcon.image(String this.asset, {super.key, this.tinted = true}) : icon = null;
+  /// Image : sa taille (1 = toute la place).
+  final double scale;
+
+  /// Image : son décalage, en fraction de la largeur de la place (négatif =
+  /// vers la gauche).
+  final double shift;
+
+  /// Image : étirement en largeur et en hauteur, après [scale] (1 = dessin
+  /// non déformé ; 0.9 = 10 % plus étroit ; 1.1 = 10 % plus haut).
+  final double stretchX;
+  final double stretchY;
+
+  const TabIcon.image(
+    String this.asset, {
+    super.key,
+    this.scale = 1,
+    this.shift = 0,
+    this.stretchX = 1,
+    this.stretchY = 1,
+  }) : icon = null;
 
   const TabIcon.flutter(IconData this.icon, {super.key})
       : asset = null,
-        tinted = true;
+        scale = 1,
+        shift = 0,
+        stretchX = 1,
+        stretchY = 1;
 
   /// Ni image, ni icône Flutter : le dossier par défaut.
   const TabIcon.folder({super.key})
       : asset = null,
         icon = null,
-        tinted = true;
+        scale = 1,
+        shift = 0,
+        stretchX = 1,
+        stretchY = 1;
 
   @override
   Widget build(BuildContext context) {
@@ -46,12 +69,24 @@ class TabIcon extends StatelessWidget {
     // de l'appli : blanc → violet, gris → violet plus sombre
     final String? asset = this.asset;
     if (asset != null) {
-      return Image.asset(
-        'lib/graphism/onglet/$asset',
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.medium,
-        color: tinted ? color : null,
-        colorBlendMode: tinted ? BlendMode.modulate : null,
+      return FractionalTranslation(
+        translation: Offset(shift, 0),
+        child: FractionallySizedBox(
+          widthFactor: scale,
+          heightFactor: scale,
+          // Étirée autour de son milieu : elle reste centrée
+          child: Transform.scale(
+            scaleX: stretchX,
+            scaleY: stretchY,
+            child: Image.asset(
+              'lib/graphism/onglet/$asset',
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+              color: color,
+              colorBlendMode: BlendMode.modulate,
+            ),
+          ),
+        ),
       );
     }
 

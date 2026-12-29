@@ -14,8 +14,9 @@ import 'package:mythopolis/screens/widgets/menu_frame.dart';
 
 /// La petite carte d'un jour (clic sur un jour du calendrier) :
 /// - en haut, sa date dans les calendriers associés, s'il y en a ;
-/// - puis ses évènements, un par un : juste leur nom. Un clic ouvre
-///   l'évènement avec toutes ses infos.
+/// - puis ses évènements et ses scènes, un par un : juste leur nom. Un clic
+///   ouvre l'évènement avec toutes ses infos, ou le résumé de la scène ; un
+///   clic droit change son icône ou sa couleur.
 ///
 /// Elle reste ouverte quand on ajoute ou modifie un évènement : [events]
 /// la prévient et elle se redessine.
@@ -31,8 +32,15 @@ class CalendarDayDialog extends StatelessWidget {
   /// Les évènements du mois affiché.
   final ValueListenable<List<EventSpan>> events;
 
+  /// Le bouton « + », et son texte (« + Évènement » ; « + Nouvelle » quand
+  /// on choisit une naissance).
   final VoidCallback onAdd;
+  final String addLabel;
+
   final ValueChanged<EventSpan> onOpen;
+
+  /// Clic droit sur un évènement, à un endroit de l'écran (null : rien).
+  final void Function(EventSpan span, Offset position)? onMenu;
 
   const CalendarDayDialog({
     super.key,
@@ -42,7 +50,9 @@ class CalendarDayDialog extends StatelessWidget {
     required this.hoursPerDay,
     required this.events,
     required this.onAdd,
+    this.addLabel = 'Évènement',
     required this.onOpen,
+    this.onMenu,
   });
 
   @override
@@ -78,7 +88,7 @@ class CalendarDayDialog extends StatelessWidget {
         TextButton.icon(
           onPressed: onAdd,
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('Évènement'),
+          label: Text(addLabel),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -108,9 +118,12 @@ class CalendarDayDialog extends StatelessWidget {
   /// Les évènements du jour, l'un sous l'autre.
   Widget _buildEvents(List<EventSpan> today) {
     if (today.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 24),
-        child: Text('Aucun évènement ce jour-là.', textAlign: TextAlign.center),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Text(
+          'Aucun évènement ce jour-là.',
+          textAlign: TextAlign.center,
+        ),
       );
     }
     return Column(
@@ -127,24 +140,27 @@ class CalendarDayDialog extends StatelessWidget {
 
   /// Un évènement : une pastille de sa couleur, son nom au milieu.
   Widget _buildEvent(EventSpan span) {
-    final Color color = Color(span.event.color);
+    final Color color = EventBand.plainOf(span.event.color);
     return Material(
       color: color,
       shape: const StadiumBorder(),
-      child: InkWell(
+      clipBehavior: Clip.antiAlias, // la texture d'une scène suit les bouts ronds
+      child: EventBand.withTexture(span.event.color, InkWell(
         onTap: () => onOpen(span),
+        onSecondaryTapUp:
+            onMenu == null ? null : (details) => onMenu!(span, details.globalPosition),
         customBorder: const StadiumBorder(),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Text(
-            span.event.name,
+            span.title,
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: EventBand.textOn(color)),
           ),
         ),
-      ),
+      )),
     );
   }
 }

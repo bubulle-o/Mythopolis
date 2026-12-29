@@ -1,6 +1,7 @@
 import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/models/calendar_event.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Service des évènements des calendriers : lire, enregistrer, supprimer.
@@ -12,6 +13,7 @@ class CalendarEventService {
 
   // Les sortes de lignes de la table calendarEventItems
   static const String _participant = 'participant';
+  static const String _writtenParticipant = 'participantText';
   static const String _link = 'link';
   static const String _image = 'image';
   static const String _skipped = 'skipped';
@@ -28,11 +30,13 @@ class CalendarEventService {
   //                     LECTURE                      //
   //////////////////////////////////////////////////////
 
-  /// Tous les évènements du calendrier [calendarId].
+  /// Tous les évènements du calendrier [calendarId]. (Sans répétition : un
+  /// ancien évènement unique, gardé en base pour les chronologies mais
+  /// jamais montré.)
   Future<List<CalendarEvent>> getEvents(String calendarId) async {
     final db = await DatabaseHelper().database;
     final rows = await db.query('calendarEvents',
-        where: 'parentCalendar = ?', whereArgs: [calendarId]);
+        where: 'parentCalendar = ? AND repeatUnit IS NOT NULL', whereArgs: [calendarId]);
     // Les participants, liens et images de tous ces évènements, d'un coup
     final items = await db.rawQuery('''
       SELECT items.* FROM calendarEventItems items
@@ -52,11 +56,23 @@ class CalendarEventService {
         CalendarEvent.fromMap(
           row,
           participants: values['${row['id']} $_participant'] ?? [],
+          writtenParticipants: values['${row['id']} $_writtenParticipant'] ?? [],
           links: values['${row['id']} $_link'] ?? [],
           images: values['${row['id']} $_image'] ?? [],
           skipped: (values['${row['id']} $_skipped'] ?? []).map(_readDate).toList(),
         ),
     ];
+  }
+
+
+  /// L'évènement [id] (null s'il n'existe plus).
+  Future<CalendarEvent?> getEvent(String id) async {
+    final db = await DatabaseHelper().database;
+    final rows = await db.query('calendarEvents',
+        columns: ['parentCalendar'], where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) return null;
+    final events = await getEvents(rows.first['parentCalendar'] as String);
+    return events.where((event) => event.id == id).firstOrNull;
   }
 
 
@@ -81,6 +97,7 @@ class CalendarEventService {
       final Batch batch = txn.batch();
       for (final (kind, values) in [
         (_participant, event.participants),
+        (_writtenParticipant, event.writtenParticipants),
         (_link, event.links),
         (_image, event.images),
         (_skipped, event.skipped.map(_writeDate).toList()),
@@ -92,6 +109,18 @@ class CalendarEventService {
       }
       await batch.commit(noResult: true);
     });
+  }
+
+  /// Change la couleur de l'évènement [id], pour toutes ses fois.
+  Future<void> setColor(String id, int color) => _update(id, {'color': color});
+
+  /// Change l'icône de l'évènement [id], pour toutes ses fois (null =
+  /// aucune).
+  Future<void> setIcon(String id, String? icon) => _update(id, {'icon': icon});
+
+  Future<void> _update(String id, Map<String, Object?> values) async {
+    final db = await DatabaseHelper().database;
+    await db.update('calendarEvents', values, where: 'id = ?', whereArgs: [id]);
   }
 
   /// Supprime l'évènement [id]. Ses listes partent avec lui (ON DELETE
@@ -108,13 +137,14 @@ class CalendarEventService {
   //////////////////////////////////////////////////////
 
   /// Combien d'évènements commencent ou finissent dans le mois [monthId] (ou
-  /// y finissent de se répéter).
+  /// y finissent de se répéter, ou y ont leur date de mort).
   Future<int> countInMonth(String calendarId, int monthId) async {
     final db = await DatabaseHelper().database;
     final rows = await db.rawQuery('''
       SELECT COUNT(*) AS total FROM calendarEvents
-      WHERE parentCalendar = ? AND (startMonth = ? OR endMonth = ? OR untilMonth = ?)
-    ''', [calendarId, monthId, monthId, monthId]);
+      WHERE parentCalendar = ? AND repeatUnit IS NOT NULL
+        AND ? IN (startMonth, endMonth, untilMonth, deathMonth)
+    ''', [calendarId, monthId]);
     return rows.first['total'] as int;
   }
 
@@ -128,7 +158,7 @@ class CalendarEventService {
     required int yearShift,
   }) async {
     final db = await DatabaseHelper().database;
-    for (final String side in ['start', 'end', 'until']) {
+    for (final String side in ['start', 'end', 'until', 'death']) {
       await db.rawUpdate('''
         UPDATE calendarEvents
         SET ${side}Year = ${side}Year + ?, ${side}Month = ?, ${side}Day = 1
@@ -146,7 +176,7 @@ class CalendarEventService {
   Future<String> _generateId() async {
     const String prefix = 'event_';
     final db = await DatabaseHelper().database;
-    final String? lastId = (await db.rawQuery('SELECT MAX(id) AS last FROM calendarEvents'))
+    final String? lastId = (await db.rawQuery('SELECT MAX(id) AS last FROM calendarEvents $notTutorial'))
         .first['last'] as String?;
     final int nextId = lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
     return prefix + nextId.toString().padLeft(5, '0');

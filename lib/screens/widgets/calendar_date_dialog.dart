@@ -58,6 +58,7 @@ class _CalendarDateDialogState extends State<CalendarDateDialog> {
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               CalendarDateFields(
                 calendarMath: widget.calendar.calendarMath,
+                calendarId: widget.calendar.calendar.id,
                 initial: widget.initial,
                 withOutsideDays: true,
                 onChanged: (date) => setState(() => _date = date),

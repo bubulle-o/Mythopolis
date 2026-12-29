@@ -72,6 +72,8 @@ flutter:
     # Icônes globales (rubriques, templates de rubrique, pins). Tout PNG
     # ajouté dans ce dossier est proposé dans l'appli.
     - lib/graphism/icon_objets/global/
+    # Le tutoriel : ses textes et ses images (voir tutorial_service.dart)
+    - lib/graphism/tutorial/
 
   fonts:
     - family: Cardo

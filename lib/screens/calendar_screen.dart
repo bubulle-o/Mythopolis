@@ -4,14 +4,26 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/models/calendar_event.dart';
 import 'package:mythopolis/models/calendar_link.dart';
+import 'package:mythopolis/models/scene.dart';
+import 'package:mythopolis/models/scene_participant.dart';
+import 'package:mythopolis/models/timeline.dart';
+import 'package:mythopolis/providers/scene_provider.dart';
+import 'package:mythopolis/screens/widgets/color_choice_dialog.dart';
+import 'package:mythopolis/screens/widgets/event_dots.dart';
+import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/screens/widgets/scene_read_dialog.dart';
+import 'package:mythopolis/services/calendar_scene_service.dart';
+import 'package:mythopolis/services/scene_service.dart';
+import 'package:mythopolis/services/timeline_service.dart';
 import 'package:mythopolis/screens/calendar_settings_screen.dart';
+import 'package:mythopolis/screens/timeline_screen.dart';
 import 'package:mythopolis/screens/widgets/calendar_day_dialog.dart';
+import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/screens/widgets/event_band.dart';
 import 'package:mythopolis/screens/widgets/event_edit_dialog.dart';
 import 'package:mythopolis/screens/widgets/event_icon.dart';
 import 'package:mythopolis/screens/widgets/event_read_dialog.dart';
 import 'package:mythopolis/screens/widgets/event_scope_dialog.dart';
-import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/month_card_frame.dart';
 import 'package:mythopolis/screens/widgets/month_look.dart';
 import 'package:mythopolis/screens/widgets/month_summary_dialog.dart';
@@ -25,6 +37,8 @@ import 'package:mythopolis/services/calendar_service.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/week_events_layout.dart';
+import 'package:provider/provider.dart';
 
 
 //////////////////////////////////////////////////////
@@ -41,15 +55,42 @@ import 'package:mythopolis/utils/theme_assets.dart';
 /// En haut : « (?) < Février >        An 312 apr. J.-C. ». Le (?) résume le
 /// mois ; les flèches changent de mois (ou d'année) ; un clic sur le nom ou
 /// sur l'année ouvre la fenêtre « Aller à ».
-/// En haut à droite : passer d'une vue à l'autre, et les réglages.
+/// En haut à droite : passer d'une vue à l'autre, ses frises, et les
+/// réglages.
 /// Un clic sur un jour ouvre sa carte (voir CalendarDayDialog) ; un clic
-/// sur un évènement (icône ou bande) ouvre l'évènement.
+/// sur un évènement (icône, rond ou bande) ouvre l'évènement, et un clic
+/// droit change son icône ou sa couleur.
 ///
 /// Le calendrier se rouvre sur le dernier mois consulté.
+///
+/// [pickBirth] : ouvert pour choisir la naissance d'un participant d'une
+/// scène. Il ne montre que les naissances (et leurs anniversaires), celles
+/// des calendriers associés comprises. Un clic sur un jour vide choisit cette
+/// date, sans rien ajouter au calendrier. Un jour avec des naissances ouvre
+/// sa carte : on en choisit une, ou « + Nouvelle » choisit la date. L'écran
+/// se ferme et retourne un ParticipantBirth. Le mois où l'on va ici n'est
+/// pas retenu.
+///
+/// [pickDay] : ouvert pour choisir le jour d'une date (voir PickDayButton).
+/// Un clic sur un jour, même sur ses évènements, le choisit : l'écran se
+/// ferme et retourne sa date. [openAt] : l'année et le mois où s'ouvrir
+/// (null : le dernier mois consulté). Là non plus, le mois n'est pas retenu.
+/// [pickOutsideDays] : false = un jour hors mois ne se clique pas.
 class CalendarScreen extends StatefulWidget {
   final Calendar calendar;
+  final bool pickBirth;
+  final bool pickDay;
+  final bool pickOutsideDays;
+  final ({int year, int? monthId})? openAt;
 
-  const CalendarScreen({super.key, required this.calendar});
+  const CalendarScreen({
+    super.key,
+    required this.calendar,
+    this.pickBirth = false,
+    this.pickDay = false,
+    this.pickOutsideDays = true,
+    this.openAt,
+  });
 
   @override
   State<CalendarScreen> createState() => _CalendarScreenState();
@@ -69,9 +110,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
   /// Tous les évènements de ces calendriers, par ID de calendrier.
   Map<String, List<CalendarEvent>> _allEvents = {};
 
-  /// Ceux du mois affiché, dans l'ordre d'affichage (un évènement répété y
-  /// est une fois par date). Un ValueNotifier : la carte du jour, ouverte
-  /// par-dessus, est prévenue aussi.
+  /// Les frises des calendriers affichés, et toutes leurs scènes qui ont une
+  /// date (celles qu'on voit : voir CalendarSceneService).
+  List<Timeline> _timelines = const [];
+  List<CalendarScene> _scenes = const [];
+
+  /// Les évènements et les scènes du mois affiché, dans l'ordre d'affichage
+  /// (un évènement répété y est une fois par date). Un ValueNotifier : la
+  /// carte du jour, ouverte par-dessus, est prévenue aussi.
   final ValueNotifier<List<EventSpan>> _events = ValueNotifier(const []);
 
   /// Le mois affiché : son année et sa place parmi les vrais mois (voir
@@ -81,6 +127,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   /// true : vue année ; false : vue mois.
   bool _yearView = false;
+
+  /// Ouvert pour choisir quelque chose (une naissance ou un jour), et pas
+  /// pour consulter le calendrier.
+  bool get _isPicking => widget.pickBirth || widget.pickDay;
 
   /// Toujours en thème sombre, comme les notes et les dictionnaires.
   static const AppTheme _readTheme = AppTheme.dark;
@@ -114,14 +164,34 @@ class _CalendarScreenState extends State<CalendarScreen> {
       // Sans calendrier associé, il n'y a plus de case à cocher : on
       // montre toujours celui-ci
       _shown = network.related.isEmpty ? {widget.calendar.id} : shown;
+      // Choisir une naissance : on les montre toutes
+      if (widget.pickBirth) {
+        _shown = {widget.calendar.id, for (final other in network.related) other.calendar.id};
+      }
       _related = network.related;
       final CalendarMath calendarMath = CalendarMath(settings);
       _math = calendarMath;
       _year = last.year;
       // Des mois ont pu être supprimés : on reste dans la liste
       _month = math.min(last.month, calendarMath.months.length - 1);
+      // Choisir un jour : on part de la date déjà écrite
+      if (widget.openAt case final from?) {
+        _year = from.year;
+        _month = _monthShowing(calendarMath, from.monthId);
+      }
     });
     await _loadEvents();
+  }
+
+  /// La place du mois qui montre [monthId] : lui-même, ou celui à côté
+  /// duquel ce jour hors mois est affiché. (Aucun : le premier mois.)
+  int _monthShowing(CalendarMath calendarMath, int? monthId) {
+    for (int i = 0; i < calendarMath.months.length; i++) {
+      final outside = calendarMath.outsideDaysAround(i);
+      final shown = [calendarMath.months[i], ...outside.before, ...outside.after];
+      if (shown.any((entry) => entry.id == monthId)) return i;
+    }
+    return 0;
   }
 
   @override
@@ -137,7 +207,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       _month = month;
       _updateEvents();
     });
-    CalendarService().saveLastViewed(widget.calendar.id, year, month);
+    if (!_isPicking) CalendarService().saveLastViewed(widget.calendar.id, year, month);
   }
 
   /// Flèches : précédent ([step] = -1) ou suivant (1). Vue année : change
@@ -175,9 +245,21 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   /// Clic sur un jour (le [day]-ième de [entry], mois ou jour hors mois) :
   /// sa carte (voir CalendarDayDialog).
+  /// (Choisir un jour, ou une naissance s'il n'y en a pas ce jour-là : le
+  /// choisit, et ferme l'écran.)
   void _showDay(CalendarMonth entry, int day) {
+    final CalendarDate date = (year: _year, monthId: entry.id, day: day);
+    if (widget.pickDay) return Navigator.pop(context, date);
     final CalendarMath calendarMath = _math!;
     final int number = calendarMath.dayNumberOf(entry, _year, day);
+
+    // Choisir une naissance : ce jour devient celle du participant
+    void pickThisDay() =>
+        Navigator.pop(context, ParticipantBirth.day(widget.calendar.id, date));
+    if (widget.pickBirth && !_events.value.any((span) => span.isOn(number))) {
+      return pickThisDay();
+    }
+
     showDialog(
       context: context,
       builder: (dialogContext) => CalendarDayDialog(
@@ -190,8 +272,21 @@ class _CalendarScreenState extends State<CalendarScreen> {
         related: _related,
         hoursPerDay: calendarMath.settings.hoursPerDay,
         events: _events,
-        onAdd: () => _addEvent(number),
-        onOpen: _openEvent,
+        // Choisir une naissance : la carte se ferme d'abord, puis l'écran
+        addLabel: widget.pickBirth ? 'Nouvelle' : 'Évènement',
+        onAdd: () {
+          if (widget.pickBirth) {
+            Navigator.pop(dialogContext);
+            pickThisDay();
+          } else {
+            _addEvent(number);
+          }
+        },
+        onOpen: (span) {
+          if (widget.pickBirth) Navigator.pop(dialogContext);
+          _openEvent(span);
+        },
+        onMenu: widget.pickBirth ? null : _showLookMenu,
       ),
     );
   }
@@ -205,11 +300,40 @@ class _CalendarScreenState extends State<CalendarScreen> {
         year: _year,
         month: _month,
         events: _events,
-        calendars: [widget.calendar, for (final other in _related) other.calendar],
+        // (Choisir une naissance ou un jour : pas de cases à cocher)
+        calendars: [
+          if (!_isPicking) ...[
+            widget.calendar,
+            for (final other in _related) other.calendar,
+          ],
+        ],
         isShown: _shown.contains,
         onShownChanged: _setShown,
+        timelines: () => _isPicking ? const [] : _timelines,
+        onTimelineShown: _setTimelineShown,
+        vagueScenes: () => _isPicking ? const [] : _vagueScenes(),
+        onOpenScene: _openEvent,
       ),
     );
+  }
+
+  /// Les scènes du mois affiché dont on ne connaît pas le jour.
+  List<CalendarScene> _vagueScenes() {
+    final days = _math!.shownDays(_year, _month);
+    return [
+      for (final CalendarScene scene in _scenes)
+        if (scene.precision != ScenePrecision.day &&
+            scene.span.firstDay <= days.last &&
+            scene.span.lastDay >= days.first)
+          scene,
+    ];
+  }
+
+  /// Coche ou décoche une frise : le même réglage que dans la légende des
+  /// frises (bouton « Frises »).
+  Future<void> _setTimelineShown(Timeline timeline, bool isShown) async {
+    await TimelineService().setShown(timeline.id, isShown: isShown);
+    await _loadEvents();
   }
 
   /// Montre ou cache les évènements du calendrier [id], et le retient.
@@ -224,32 +348,127 @@ class _CalendarScreenState extends State<CalendarScreen> {
   //                   ÉVÈNEMENTS                     //
   //////////////////////////////////////////////////////
 
-  /// (Re)lit les évènements ; la vue mois et la carte du jour se
-  /// redessinent.
+  /// (Re)lit les évènements et les scènes ; la vue mois et la carte du jour
+  /// se redessinent.
   Future<void> _loadEvents() async {
     final Map<String, List<CalendarEvent>> events = {
-      for (final String id in _shown.toList()) id: await CalendarEventService().getEvents(id),
+      for (final String id in _shown.toList())
+        id: [
+          for (final CalendarEvent event in await CalendarEventService().getEvents(id))
+            if (event.isBirth || !widget.pickBirth) event,
+        ],
     };
+    final chronology = await CalendarSceneService().load(
+      widget.calendar.id,
+      calendarMath: _math!,
+      related: _related,
+      shown: _shown,
+    );
     if (!mounted) return;
     _allEvents = events;
+    _timelines = chronology.timelines;
+    // (Choisir une naissance : pas de scènes)
+    _scenes = widget.pickBirth ? const [] : chronology.scenes;
     _updateEvents();
   }
 
-  /// Cherche les évènements du mois affiché.
+  /// Cherche les évènements et les scènes du mois affiché.
   void _updateEvents() {
     final CalendarMath calendarMath = _math!;
-    final days = calendarMath.shownDays(_year, _month);
-    _events.value = [
+    _events.value = _spansDuring(calendarMath, calendarMath.shownDays(_year, _month));
+  }
+
+  /// Les évènements et les scènes entre deux jours, dans l'ordre d'affichage.
+  List<EventSpan> _spansDuring(CalendarMath calendarMath, ({int first, int last}) days) {
+    return [
       for (final CalendarEvent event in _allEvents[widget.calendar.id] ?? const [])
         ...calendarMath.occurrencesOf(event, days.first, days.last),
       // Ceux des calendriers associés, convertis à nos dates
       for (final RelatedCalendar other in _related)
         ...other.occurrencesDuring(
             _allEvents[other.calendar.id] ?? const [], days.first, days.last, calendarMath),
+      // Les scènes dont on connaît le jour (déjà converties)
+      for (final CalendarScene scene in _scenes)
+        if (scene.precision == ScenePrecision.day &&
+            scene.span.firstDay <= days.last &&
+            scene.span.lastDay >= days.first)
+          scene.span,
     ]..sort(EventSpan.compare);
   }
 
-  /// « + Évènement » : fenêtre vide, au jour numéro [day].
+  /// Clic droit sur un évènement ou une scène : un petit menu pour changer
+  /// son icône ou sa couleur (pour toutes ses fois). Une naissance n'a que la
+  /// couleur.
+  Future<void> _showLookMenu(EventSpan span, Offset position) async {
+    final CalendarEvent event = span.event;
+    // Celui d'un calendrier associé ne se modifie que là-bas
+    if (!span.isScene && event.parentCalendar != widget.calendar.id) {
+      final RelatedCalendar? other =
+          _related.where((other) => other.calendar.id == event.parentCalendar).firstOrNull;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Cet évènement se modifie dans son calendrier : '
+            '« ${other?.calendar.name ?? ''} ».'),
+      ));
+      return;
+    }
+    final String? choice = await showFramedMenu<String>(
+      context,
+      anchor: position & Size.zero,
+      items: [
+        if (!event.isBirth)
+          (value: 'icon', icon: Icons.add_location_alt_outlined, label: 'Icône…'),
+        (value: 'color', icon: Icons.palette_outlined, label: 'Couleur…'),
+      ],
+    );
+    if (choice == null || !mounted) return; // annulé
+    final bool isChanged =
+        span.isScene ? await _changeScene(event.id, choice) : await _changeEvent(event, choice);
+    if (isChanged && mounted) await _loadEvents();
+  }
+
+  /// Choisit l'icône ou la couleur ([choice]) de l'évènement [event].
+  /// Retourne false si annulé.
+  Future<bool> _changeEvent(CalendarEvent event, String choice) async {
+    if (choice == 'icon') {
+      final picked =
+          await showEventIconPicker(context, current: event.icon, color: event.color);
+      if (picked == null) return false;
+      await CalendarEventService().setIcon(event.id, picked.icon);
+      return true;
+    }
+    final Color? color = await ColorChoiceDialog.show(
+      context,
+      title: "Couleur de l'évènement",
+      initial: Color(event.color),
+    );
+    if (color == null) return false;
+    await CalendarEventService().setColor(event.id, color.toARGB32());
+    return true;
+  }
+
+  /// La même chose pour la scène [id]. (Par le provider : son dossier, s'il
+  /// est ouvert derrière, se redessine aussi.)
+  Future<bool> _changeScene(String id, String choice) async {
+    final SceneProvider scenes = context.read<SceneProvider>();
+    final Scene scene = await SceneService().loadScene(id);
+    if (!mounted) return false;
+    if (choice == 'icon') {
+      final picked = await showSceneIconPicker(context, scene);
+      if (picked == null) return false;
+      await scenes.setIcon(scene, picked.icon);
+      return true;
+    }
+    final int? color = await pickIconColor(
+      context,
+      title: 'Couleur de la scène',
+      current: scene.color ?? Colors.amber.toARGB32(),
+    );
+    if (color == null) return false;
+    await scenes.setColor(scene, color);
+    return true;
+  }
+
+  /// « + Évènement » : fenêtre vide, au jour numéro [day], depuis toujours.
   Future<void> _addEvent(int day) async {
     final CalendarDate date = _math!.dateAt(day);
     final bool? saved = await EventEditDialog.show(
@@ -260,6 +479,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         name: '',
         start: date,
         end: date,
+        repeat: EventRepeat.everyYear,
       ),
     );
     if (saved != true) return;
@@ -271,7 +491,19 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   /// Clic sur un évènement : l'ouvre en lecture, puis fait ce qu'on y a
   /// choisi (modifier ou supprimer ; seulement s'il est de ce calendrier).
+  /// ([CalendarScreen.pickBirth], clic dans la carte du jour : la choisit, et
+  /// ferme l'écran.)
   Future<void> _openEvent(EventSpan span) async {
+    if (widget.pickBirth) {
+      return Navigator.pop(context, ParticipantBirth.event(span.event.id));
+    }
+    // Une scène : son résumé et son encadré. (De là, on a pu aller sur sa
+    // page et la changer : tout est relu.)
+    if (span.isScene) {
+      await SceneReadDialog.open(context, span.event.id);
+      if (mounted) await _loadEvents();
+      return;
+    }
     final EventAction? action = await EventReadDialog.show(
       context,
       span: span,
@@ -281,81 +513,87 @@ class _CalendarScreenState extends State<CalendarScreen> {
           .firstOrNull,
     );
     if (action == null || !mounted) return;
-    if (span.event.repeat != null) return _changeRepeated(span, action);
-    switch (action) {
-      case EventAction.edit:
-        final bool? saved =
-            await EventEditDialog.show(context, calendarMath: _math!, initial: span.event);
-        if (saved != true) return;
-      case EventAction.delete:
-        final bool? confirmed = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => FramedDialog(
-            title: Text('Supprimer « ${span.event.name} » ?'),
-            content: const Text('Cette action est irréversible.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Annuler'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Supprimer'),
-              ),
-            ],
-          ),
-        );
-        if (confirmed != true) return;
-        await CalendarEventService().delete(span.event.id);
+    action == EventAction.edit ? await _editEvent(span) : await _deleteEvent(span);
+  }
+
+  /// Est-ce la première fois de l'évènement ? « Celle-ci et les
+  /// suivantes » voudrait alors dire « toutes ». (« Depuis toujours » : il
+  /// n'y a pas de première fois.)
+  bool _isFirst(EventSpan span) =>
+      !span.event.repeat.always && span.firstDay == _math!.dayNumberOfDate(span.event.start);
+
+  /// Modifie un évènement, à partir de la fois [span] : toutes, ou celle-ci
+  /// et les suivantes. (Pas celle-ci seule : ce serait un évènement unique.)
+  /// Une naissance se modifie toujours en entier.
+  Future<void> _editEvent(EventSpan span) async {
+    final CalendarMath calendarMath = _math!;
+    final EventScope? scope = span.event.isBirth || _isFirst(span)
+        ? EventScope.all
+        : await showEventScopeDialog(
+            context,
+            title: 'Modifier « ${span.event.name} » ?',
+            message: 'Quelles fois modifier ?',
+            choices: const [EventScope.next, EventScope.all],
+          );
+    if (scope == null || !mounted) return;
+    final bool withNext = scope == EventScope.next;
+    final bool? saved = await EventEditDialog.show(
+      context,
+      calendarMath: calendarMath,
+      // Celle-ci et les suivantes deviennent un nouvel évènement…
+      initial: withNext ? calendarMath.startingAt(span) : span.event,
+    );
+    if (saved != true) return;
+    // … et quittent l'ancien
+    if (withNext) await _saveWithout(span, withNext: true);
+    await _loadEvents();
+  }
+
+  /// Supprime un évènement, à partir de la fois [span] : demande lesquelles.
+  /// Une naissance part toujours en entier, avec ses anniversaires.
+  Future<void> _deleteEvent(EventSpan span) async {
+    final bool isBirth = span.event.isBirth;
+    final EventScope? scope = await showEventScopeDialog(
+      context,
+      title: 'Supprimer « ${span.event.name} » ?',
+      message: isBirth
+          ? 'Sa naissance, ses anniversaires et sa mort seront supprimés. '
+              "C'est irréversible."
+          : "Quelles fois supprimer ? C'est irréversible.",
+      choices: isBirth
+          ? const [EventScope.whole]
+          : [EventScope.one, if (!_isFirst(span)) EventScope.next, EventScope.all],
+    );
+    if (scope == null) return;
+    if (scope == EventScope.all || scope == EventScope.whole) {
+      await CalendarEventService().delete(span.event.id);
+    } else {
+      await _saveWithout(span, withNext: scope == EventScope.next);
     }
     await _loadEvents();
   }
 
-  /// Modifie ou supprime un évènement répété, à partir de la fois [span] :
-  /// demande d'abord lesquels changer (voir EventScope).
-  Future<void> _changeRepeated(EventSpan span, EventAction action) async {
-    final CalendarMath calendarMath = _math!;
-    final CalendarEvent event = span.event;
-    final bool isEdit = action == EventAction.edit;
-    final EventScope? scope = await showEventScopeDialog(
-      context,
-      title: '${isEdit ? 'Modifier' : 'Supprimer'} « ${event.name} » ?',
-      message: isEdit ? null : 'Cet évènement se répète. La suppression est irréversible.',
-      isFirst: span.firstDay == calendarMath.dayNumberOfDate(event.start),
-    );
-    if (scope == null || !mounted) return;
-
-    if (scope == EventScope.all) {
-      if (isEdit) {
-        final bool? saved =
-            await EventEditDialog.show(context, calendarMath: calendarMath, initial: event);
-        if (saved != true) return;
-      } else {
-        await CalendarEventService().delete(event.id);
-      }
+  /// Enlève la fois [span] de son évènement ([withNext] : et les suivantes).
+  /// S'il ne lui reste plus aucune date, il disparaît.
+  Future<void> _saveWithout(EventSpan span, {required bool withNext}) async {
+    final CalendarEvent rest = _math!.without(span, withNext: withNext);
+    if (_math!.hasOccurrence(rest)) {
+      await CalendarEventService().save(rest);
     } else {
-      final bool withNext = scope == EventScope.next;
-      // Modifier : cette fois (avec ou sans les suivantes) devient un
-      // évènement à part
-      if (isEdit) {
-        final bool? saved = await EventEditDialog.show(
-          context,
-          calendarMath: calendarMath,
-          initial: calendarMath.detached(span, withNext: withNext),
-          canRepeat: withNext,
-        );
-        if (saved != true) return;
-      }
-      // Dans les deux cas, elle quitte l'ancien ; s'il ne lui reste plus
-      // aucune date, il disparaît
-      final CalendarEvent rest = calendarMath.without(span, withNext: withNext);
-      if (calendarMath.hasOccurrence(rest)) {
-        await CalendarEventService().save(rest);
-      } else {
-        await CalendarEventService().delete(event.id);
-      }
+      await CalendarEventService().delete(span.event.id);
     }
-    await _loadEvents();
+  }
+
+  /// Bouton « Frises » : les ouvre ensemble ; au retour, les scènes sont
+  /// relues (des frises ont pu être cochées ou décochées).
+  Future<void> _openTimelines() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => TimelineScreen.ofCalendar(calendar: widget.calendar),
+      ),
+    );
+    if (mounted) await _loadEvents();
   }
 
   /// Roue dentée : ouvre les réglages ; au retour, ils sont relus.
@@ -385,7 +623,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
       child: Scaffold(
         appBar: AppBar(
           leading: const QuietBackButton(), // retour sans infobulle
-          title: OrnateTitle(widget.calendar.name),
+          title: OrnateTitle(widget.pickBirth
+              ? 'Choisir le jour de naissance'
+              : (widget.pickDay ? 'Choisir un jour' : widget.calendar.name)),
           flexibleSpace: const BandBackground(), // haut de l'image des bandes
           actions: [
             // Passe d'une vue à l'autre (l'icône montre la vue où l'on va)
@@ -394,11 +634,33 @@ class _CalendarScreenState extends State<CalendarScreen> {
               tooltip: _yearView ? 'Voir le mois' : "Voir l'année",
               onPressed: () => setState(() => _yearView = !_yearView),
             ),
-            IconButton(
-              icon: const Icon(Icons.settings),
-              tooltip: 'Réglages du calendrier',
-              onPressed: _openSettings,
-            ),
+            if (!_isPicking) ...[
+              // Les frises de ce calendrier. Leur dessin est tout en largeur :
+              // le bouton est un rectangle, pas un rond
+              IconButton(
+                style: IconButton.styleFrom(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  fixedSize: const Size(76, 40),
+                  padding: EdgeInsets.zero,
+                ),
+                icon: const SizedBox(
+                  width: 60,
+                  height: 24,
+                  // (L'icône est un carré, vide en haut et en bas : il dépasse)
+                  child: OverflowBox(
+                    maxHeight: 60,
+                    child: SmallIcon(timelineIcon, size: 60),
+                  ),
+                ),
+                tooltip: 'Frises',
+                onPressed: _openTimelines,
+              ),
+              IconButton(
+                icon: const Icon(Icons.settings),
+                tooltip: 'Réglages du calendrier',
+                onPressed: _openSettings,
+              ),
+            ],
           ],
         ),
         body: Container(
@@ -436,11 +698,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
         _buildYearNavigation(calendarMath),
         const SizedBox(height: 12),
         Expanded(
-          child: CalendarYearView(
-            calendarMath: calendarMath,
-            year: _year,
-            onMonthTap: _openMonth,
-            gold: AppColors.accent(_readTheme),
+          // Évènements relus : l'année se redessine
+          child: ValueListenableBuilder(
+            valueListenable: _events,
+            builder: (_, _, _) => CalendarYearView(
+              calendarMath: calendarMath,
+              year: _year,
+              events: _spansDuring(calendarMath, calendarMath.yearDays(_year)),
+              onMonthTap: _openMonth,
+              gold: AppColors.accent(_readTheme),
+            ),
           ),
         ),
       ],
@@ -714,13 +981,22 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         // Pas de jour ici : plus sombre
                         : ColoredBox(color: Colors.black.withValues(alpha: 0.4));
                   }),
-                  ..._buildWeekEvents(
-                    // Numéro du jour de la 1re case (voir CalendarMath)
-                    start: _math!.dayNumberOf(month, _year, 1) + firstDay - 1,
-                    // Les cases qui ont un jour
-                    firstColumn: math.max(0, 1 - firstDay),
-                    lastColumn: math.min(columns - 1, length - firstDay),
-                    cell: Size(constraints.maxWidth / columns, height),
+                  Positioned.fill(
+                    // Choisir un jour ou une naissance : les clics traversent
+                    // les évènements, c'est le jour qui les reçoit
+                    child: IgnorePointer(
+                      ignoring: _isPicking,
+                      child: Stack(
+                        children: _buildWeekEvents(
+                          // Numéro du jour de la 1re case (voir CalendarMath)
+                          start: _math!.dayNumberOf(month, _year, 1) + firstDay - 1,
+                          // Les cases qui ont un jour
+                          firstColumn: math.max(0, 1 - firstDay),
+                          lastColumn: math.min(columns - 1, length - firstDay),
+                          cell: Size(constraints.maxWidth / columns, height),
+                        ),
+                      ),
+                    ),
                   ),
                   // Les clics traversent les traits
                   IgnorePointer(
@@ -769,32 +1045,47 @@ class _CalendarScreenState extends State<CalendarScreen> {
   /// Place du numéro, en haut d'une case.
   static const double _dayNumberHeight = 28;
 
-  /// Un évènement : son icône (un seul jour, et une icône choisie) ou sa
-  /// bande. Un clic l'ouvre ; l'icône montre son nom au survol.
-  Widget _buildEvent(EventSpan span) {
-    if (!span.showsIcon) return EventBand(event: span.event, onTap: () => _openEvent(span));
-    return Tooltip(
-      message: span.event.name,
-      child: InkWell(
+  /// Un évènement en bande. Un clic l'ouvre ; un clic droit change son icône
+  /// ou sa couleur. [isStart] et [isEnd] : voir EventBand.
+  Widget _buildBand(EventSpan span, {bool isStart = true, bool isEnd = true}) {
+    return GestureDetector(
+      onSecondaryTapUp: (details) => _showLookMenu(span, details.globalPosition),
+      child: EventBand(
+        span: span,
         onTap: () => _openEvent(span),
-        borderRadius: BorderRadius.circular(4),
+        isStart: isStart,
+        isEnd: isEnd,
+      ),
+    );
+  }
+
+  /// Un évènement en petit : son icône, ou un rond avec sa première lettre
+  /// s'il n'en a pas. Mêmes clics qu'une bande ; son nom s'affiche au survol.
+  Widget _buildSmall(EventSpan span) {
+    final String? icon = span.event.icon;
+    return Tooltip(
+      message: span.title,
+      child: GestureDetector(
+        onSecondaryTapUp: (details) => _showLookMenu(span, details.globalPosition),
         child: Padding(
           padding: const EdgeInsets.all(2),
-          child: EventIcon(
-            design: span.event.icon!,
-            color: span.event.color,
-            size: _iconSize - 4,
-          ),
+          child: icon == null
+              ? EventCircle(event: span.event, onTap: () => _openEvent(span))
+              : InkWell(
+                  onTap: () => _openEvent(span),
+                  borderRadius: BorderRadius.circular(4),
+                  child: EventIcon(design: icon, color: span.event.color, size: _iconSize - 4),
+                ),
         ),
       ),
     );
   }
 
   /// Les évènements d'une semaine, posés sur ses cases (de taille [cell]) :
-  /// une ligne d'icônes, puis les bandes. Une bande couvre d'un seul tenant
-  /// tous ses jours de la semaine. S'il n'y a pas la place pour toutes, la
-  /// dernière ligne dit combien il en manque chaque jour : « + 2 autres »
-  /// (un clic ouvre la carte du jour).
+  /// les petits (icônes et ronds), puis les bandes (voir WeekEventsLayout).
+  /// Une bande couvre d'un seul tenant tous ses jours de la semaine. S'il n'y
+  /// a pas la place pour tous les petits, un rond blanc dit combien il en
+  /// manque (un clic ouvre la carte du jour).
   /// [start] : numéro du jour de la colonne 0 ; seules les colonnes de
   /// [firstColumn] à [lastColumn] ont un jour.
   List<Widget> _buildWeekEvents({
@@ -807,88 +1098,68 @@ class _CalendarScreenState extends State<CalendarScreen> {
         .where((span) =>
             span.firstDay <= start + lastColumn && span.lastDay >= start + firstColumn)
         .toList();
-    // Combien d'évènements par colonne, et combien ne sont pas montrés
-    final List<int> total = List.filled(lastColumn + 1, 0);
-    final List<int> hidden = List.filled(lastColumn + 1, 0);
+    // Où commencent les bandes : sous le numéro, et sous les petits s'il y
+    // en a dans la semaine
+    double topOfBands(bool hasSmall) => _dayNumberHeight + (hasSmall ? _iconSize : 0);
+    final WeekEventsLayout layout = WeekEventsLayout(
+      events: events,
+      start: start,
+      firstColumn: firstColumn,
+      lastColumn: lastColumn,
+      linesFor: ({required hasSmall}) =>
+          math.max(1, (cell.height - topOfBands(hasSmall)) ~/ EventBand.height),
+    );
+    final double top = topOfBands(layout.small.any((day) => day.isNotEmpty));
     final List<Widget> result = [];
 
-    // ── Les icônes : celles qui tiennent dans la case ──
-    final int iconsPerDay = math.max(1, (cell.width - 4) ~/ _iconSize);
-    double top = _dayNumberHeight;
-    for (final EventSpan span in events.where((span) => span.showsIcon)) {
-      final int column = span.firstDay - start;
-      final int place = total[column]++;
-      if (place >= iconsPerDay) {
-        hidden[column]++;
-        continue;
-      }
-      result.add(Positioned(
-        left: column * cell.width + 2 + place * _iconSize,
-        top: _dayNumberHeight,
-        child: _buildEvent(span),
-      ));
-      top = _dayNumberHeight + _iconSize; // les bandes passent dessous
-    }
-
-    // ── Les bandes : chacune sur la première ligne libre ──
-    final List<int> lineEnds = []; // dernière colonne occupée de chaque ligne
-    final List<({EventSpan span, int from, int to, int line})> bands = [];
-    for (final EventSpan span in events.where((span) => !span.showsIcon)) {
-      final int from = math.max(firstColumn, span.firstDay - start);
-      final int to = math.min(lastColumn, span.lastDay - start);
-      int line = lineEnds.indexWhere((end) => end < from);
-      if (line < 0) {
-        line = lineEnds.length;
-        lineEnds.add(to);
-      } else {
-        lineEnds[line] = to;
-      }
-      bands.add((span: span, from: from, to: to, line: line));
-    }
-
-    // S'il en manque, la dernière ligne sert à « + 2 autres »
-    final int lines = math.max(1, (cell.height - top) ~/ EventBand.height);
-    final bool allFit = lineEnds.length <= lines && !hidden.any((count) => count > 0);
-    final int shownLines = allFit ? lines : lines - 1;
-    for (final band in bands) {
-      final bool isShown = band.line < shownLines;
-      for (int column = band.from; column <= band.to; column++) {
-        total[column]++;
-        if (!isShown) hidden[column]++;
-      }
-      if (!isShown) continue;
+    // ── Les bandes ──
+    for (final WeekBand band in layout.bands) {
       result.add(Positioned(
         left: band.from * cell.width,
         top: top + band.line * EventBand.height,
         width: (band.to - band.from + 1) * cell.width,
-        child: EventBand(
-          event: band.span.event,
-          onTap: () => _openEvent(band.span),
+        child: _buildBand(
+          band.span,
           isStart: band.span.firstDay >= start + band.from,
           isEnd: band.span.lastDay <= start + band.to,
         ),
       ));
     }
 
-    // ── « + 2 autres » ──
+    // ── Les petits de chaque jour ──
+    final int perRow = math.max(1, (cell.width - 4) ~/ _iconSize);
     for (int column = firstColumn; column <= lastColumn; column++) {
-      final int count = hidden[column];
-      if (count == 0) continue;
-      final String plural = count > 1 ? 's' : '';
-      result.add(Positioned(
-        left: column * cell.width + 6,
-        top: top + shownLines * EventBand.height,
-        width: math.max(0, cell.width - 8),
+      final List<EventSpan> small = layout.small[column];
+      // Une seule ligne ; mais s'il n'y a pas de bande ce jour-là, ils
+      // peuvent prendre toute la case
+      final bool hasBand =
+          layout.bands.any((band) => band.from <= column && band.to >= column);
+      final int rows =
+          hasBand ? 1 : math.max(1, (cell.height - _dayNumberHeight) ~/ _iconSize);
+      final int places = perRow * rows;
+      // S'il en manque, la dernière place est pour le rond blanc
+      final int shown = small.length <= places ? small.length : places - 1;
+
+      Positioned at(int place, Widget child) => Positioned(
+            left: column * cell.width + 2 + place % perRow * _iconSize,
+            top: _dayNumberHeight + place ~/ perRow * _iconSize,
+            child: child,
+          );
+      for (int place = 0; place < shown; place++) {
+        result.add(at(place, _buildSmall(small[place])));
+      }
+      if (shown < small.length) {
         // Le clic traverse : il ouvre la carte du jour
-        child: IgnorePointer(
-          child: Text(
-            count == total[column] ? '$count évènement$plural' : '+ $count autre$plural',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, height: 1.2),
+        result.add(at(
+          shown,
+          IgnorePointer(
+            child: Padding(
+              padding: const EdgeInsets.all(2),
+              child: CountCircle(small.length - shown),
+            ),
           ),
-        ),
-      ));
+        ));
+      }
     }
     return result;
   }
@@ -909,7 +1180,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         border: Border(bottom: MonthLook.line),
       ),
       child: InkWell(
-        onTap: () => _showDay(day, 1),
+        onTap: widget.pickOutsideDays ? () => _showDay(day, 1) : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
@@ -924,13 +1195,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 Flexible(
                   child: Padding(
                     padding: const EdgeInsets.only(left: 8),
-                    child: _buildEvent(span),
+                    child: IgnorePointer(
+                      ignoring: _isPicking,
+                      child: span.showsIcon ? _buildSmall(span) : _buildBand(span),
+                    ),
                   ),
                 ),
               if (events.length > 3)
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
-                  child: Text('+ ${events.length - 3}'),
+                  child: IgnorePointer(child: CountCircle(events.length - 3)),
                 ),
             ],
           ),

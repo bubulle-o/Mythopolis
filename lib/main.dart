@@ -10,11 +10,14 @@ import 'package:mythopolis/providers/sheet_provider.dart';
 import 'package:mythopolis/providers/sheet_template_provider.dart';
 import 'package:mythopolis/providers/rubric_template_provider.dart';
 import 'package:mythopolis/providers/rubric_provider.dart';
+import 'package:mythopolis/providers/scene_provider.dart';
 import 'package:mythopolis/providers/text_zone_provider.dart';
 import 'package:mythopolis/services/storage_maintenance.dart';
 import 'package:mythopolis/services/database_backup.dart';
+import 'package:mythopolis/services/tutorial_service.dart';
 import 'package:mythopolis/services/user_graphism.dart';
 import 'package:mythopolis/screens/database_recovery_screen.dart';
+import 'package:mythopolis/utils/app_restart.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/icon_textures.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
@@ -30,7 +33,8 @@ import 'package:flutter_quill/flutter_quill.dart';
 // les traductions de l'ancien paquet. On les fournit ici, sinon le bouton
 // ne fait rien. (Import « déprécié » volontaire, d'où le ignore.)
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart' as old_material show DefaultMaterialLocalizations;
+import 'package:flutter/material.dart' as old_material
+    show DefaultMaterialLocalizations, Theme, ThemeData;
 
 
 Future<void> main() async {
@@ -38,6 +42,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
+  restartApp = _startApp; // pour « Restaurer une copie » (Paramètres)
 
   // Base de données : ouverte et vérifiée AVANT tout le reste
   final String? dbError = await DatabaseBackup.check();
@@ -58,7 +63,8 @@ Future<void> main() async {
 /// Lance l'appli (base de données déjà ouverte et saine).
 /// [makeBackup] : faire la copie de secours de la base une fois l'appli
 /// affichée (pas après une restauration : la base EST déjà une copie, et
-/// on remplacerait l'une des deux copies gardées par un doublon).
+/// elle remplacerait la copie d'aujourd'hui).
+/// Appelée aussi quand l'appli tourne déjà (voir restartApp).
 Future<void> _startApp({bool makeBackup = false}) async {
   // Réglages mémorisés (thème, tri) lus AVANT d'afficher l'appli : elle
   // s'ouvre directement avec le bon thème
@@ -77,8 +83,21 @@ Future<void> _startApp({bool makeBackup = false}) async {
   await IconCatalog.load();
   await IconTextures.load(); // doré et marbres des icônes
 
+  // Au premier démarrage : le dossier « Tutoriel » (APRÈS les icônes, dont
+  // il utilise les couleurs, et AVANT d'afficher l'accueil)
+  try {
+    await TutorialService().createIfMissing();
+  } catch (e) {
+    // Un tutoriel en panne ne doit jamais empêcher l'appli de s'ouvrir
+    debugPrint('Tutoriel non créé : $e');
+  }
+
   runApp(
     MultiProvider(
+      // Clé toujours nouvelle : si l'appli tourne déjà (restauration d'une
+      // copie), Flutter la reconstruit entièrement, sans rien garder de
+      // l'ancienne (écrans ouverts, données en mémoire)
+      key: UniqueKey(),
       providers: [
         ChangeNotifierProvider(create: (_) => FolderProvider()),
         ChangeNotifierProvider(create: (_) => NoteProvider()),
@@ -93,13 +112,14 @@ Future<void> _startApp({bool makeBackup = false}) async {
         ChangeNotifierProvider(create: (_) => ChoiceZoneProvider()),
         ChangeNotifierProvider(create: (_) => SheetProvider()),
         ChangeNotifierProvider(create: (_) => MapProvider()),
+        ChangeNotifierProvider(create: (_) => SceneProvider()),
       ],
       child: const MyApp(),
     ),
   );
 
   // L'appli est affichée. Ensuite, en arrière-plan (sans faire attendre) :
-  // 1. la copie de secours de la base (les 2 dernières sont gardées),
+  // 1. la copie de secours de la base (une par jour, sur 10 jours),
   //    AVANT le ménage, pour copier la base telle qu'elle était ;
   // 2. le ménage des fichiers (doublons, inutilisés : voir StorageMaintenance).
   () async {
@@ -130,7 +150,27 @@ class MyApp extends StatelessWidget {
       // Prévient les fiches / templates quand ils redeviennent visibles,
       // pour qu'ils rechargent leurs pages et zones (voir route_observer.dart)
       navigatorObservers: [appRouteObserver],
+      // Liens clairs dans tous les textes (thème sombre)
+      builder: theme == AppTheme.dark ? withLightLinks : null,
       home: HomeScreen(),
     );
   }
+}
+
+/// Éclaircit les liens de TOUS les textes de l'appli (écrans et fenêtres).
+///
+/// flutter_quill prend la couleur de ses liens (`secondary`) dans le thème
+/// de l'ANCIEN Material : il ne voit pas kDarkThemeData. On lui donne donc
+/// ici un ancien thème, identique à celui qu'il prenait par défaut, avec
+/// juste cette couleur changée.
+Widget withLightLinks(BuildContext context, Widget? child) {
+  final old_material.ThemeData base = old_material.ThemeData.light();
+  return old_material.Theme(
+    data: base.copyWith(
+      colorScheme: base.colorScheme.copyWith(secondary: AppColors.darkLink),
+    ),
+    // L'ancien thème change aussi la couleur des icônes : on remet le vrai
+    // thème de l'appli juste en dessous
+    child: Theme(data: Theme.of(context), child: child!),
+  );
 }

@@ -78,6 +78,7 @@ class PinTextDialog extends StatefulWidget {
   }) {
     return showDialog<PinText>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) => PinTextDialog(
         title: title,
         initialName: initialName,
@@ -276,7 +277,7 @@ class _PinAppearanceDialogState extends State<PinAppearanceDialog> {
   Widget build(BuildContext context) {
     final List<int> colors = resolvedColors(ObjectKind.pin, _style);
     return FramedDialog(
-      title: const Text('Apparence du pin'),
+      title: const Text('Apparence de l\'épingle'),
       content: SizedBox(
         width: 420,
         child: Column(

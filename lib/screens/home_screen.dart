@@ -27,7 +27,9 @@ import 'package:mythopolis/services/map_service.dart';
 import 'package:mythopolis/services/note_service.dart';
 import 'package:mythopolis/services/sheet_service.dart';
 import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/route_observer.dart';
 import 'package:mythopolis/utils/sorting.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
 import 'package:provider/provider.dart';
 import '../providers/folder_provider.dart';
@@ -47,6 +49,12 @@ import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/screens/calendar_screen.dart';
 import 'package:mythopolis/screens/widgets/create_calendar_dialog.dart';
 import 'package:mythopolis/services/calendar_service.dart';
+import 'package:mythopolis/models/timeline.dart';
+import 'package:mythopolis/screens/timeline_screen.dart';
+import 'package:mythopolis/services/timeline_service.dart';
+import 'package:mythopolis/models/scene.dart';
+import 'package:mythopolis/screens/scene_screen.dart';
+import 'package:mythopolis/services/scene_service.dart';
 
 
 //////////////////////////////////////////////////////
@@ -62,14 +70,14 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, RouteAware {
 
   late TabController _tabController;
 
   /// Numéros des onglets, de haut en bas (même ordre que dans build).
   static const int _foldersTab = 0;
   static const int _dictionariesTab = 1;
-  static const int _calendarsTab = 2;
+  static const int _chronologyTab = 2;
   static const int _templatesTab = 3;
 
   /// Après une création (bouton +) : passe à l'onglet de l'objet créé,
@@ -82,9 +90,10 @@ class _HomeScreenState extends State<HomeScreen>
   /// provider : relus ici après chaque changement (voir _loadDictionaries).
   List<Dictionary> _dictionaries = [];
 
-  /// Les calendriers, de A à Z. Comme les dictionnaires : pas de provider,
-  /// relus après chaque changement (voir _loadCalendars).
+  /// Les calendriers et les frises, de A à Z. Comme les dictionnaires : pas
+  /// de provider, relus après chaque changement (voir _loadChronology).
   List<Calendar> _calendars = [];
+  List<Timeline> _timelines = [];
 
   //////////////////////////////////////////////////////
   //                 INITIALISATION                   //
@@ -101,8 +110,19 @@ class _HomeScreenState extends State<HomeScreen>
       context.read<RubricTemplateProvider>().loadTemplates();
     });
     _loadDictionaries();
-    _loadCalendars();
+    _loadChronology();
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    subscribeToRouteObserver(this, context); // pour didPopNext
+  }
+
+  /// L'accueil redevient visible (retour d'un dossier, d'une note…) : une
+  /// frise a pu être créée avec une scène → l'onglet Chronologie est relu.
+  @override
+  void didPopNext() => _loadChronology();
 
   /// (Re)lit la liste des dictionnaires.
   Future<void> _loadDictionaries() async {
@@ -110,10 +130,16 @@ class _HomeScreenState extends State<HomeScreen>
     if (mounted) setState(() => _dictionaries = dictionaries);
   }
 
-  /// (Re)lit la liste des calendriers.
-  Future<void> _loadCalendars() async {
+  /// (Re)lit les calendriers et les frises (supprimer un calendrier change
+  /// aussi ses frises : on relit toujours les deux).
+  Future<void> _loadChronology() async {
     final List<Calendar> calendars = await CalendarService().getAllCalendars();
-    if (mounted) setState(() => _calendars = calendars);
+    final List<Timeline> timelines = await TimelineService().getAllTimelines();
+    if (!mounted) return;
+    setState(() {
+      _calendars = calendars;
+      _timelines = timelines;
+    });
   }
 
 
@@ -127,8 +153,11 @@ class _HomeScreenState extends State<HomeScreen>
     // Dossiers de la racine, triés selon le réglage (par catégorie et
     // alphabétique : de A à Z ; dernière modification : récent d'abord)
     final SortMode sortMode = context.watch<SettingsProvider>().sortMode;
+    // Tutoriel masqué (Paramètres) : ses objets ne sont montrés nulle part
+    // sur l'accueil (voir _isShown)
+    _showTutorial = context.watch<SettingsProvider>().showTutorial;
     final List<Folder> rootFolders = sortItems(
-      context.watch<FolderProvider>().getFolders(null),
+      context.watch<FolderProvider>().getFolders(null).where((f) => _isShown(f.id)).toList(),
       sortMode,
     );
 
@@ -136,24 +165,27 @@ class _HomeScreenState extends State<HomeScreen>
     // elle est ouverte
     final List<SheetTemplate> templates = templateProvider
         .getTemplates()
-        .where((t) => matchesSearch(t.name, _query))
+        .where((t) => _isShown(t.id) && matchesSearch(t.name, _query))
         .toList();
     final List<RubricTemplate> rubricTemplates = context
         .watch<RubricTemplateProvider>()
         .getTemplates()
-        .where((t) => matchesSearch(t.name, _query))
+        .where((t) => _isShown(t.id) && matchesSearch(t.name, _query))
         .toList();
 
     // Dictionnaires, filtrés par la recherche si elle est ouverte
-    final List<Dictionary> dictionaries =
-        _dictionaries.where((d) => matchesSearch(d.name, _query)).toList();
+    final List<Dictionary> dictionaries = _dictionaries
+        .where((d) => _isShown(d.id) && matchesSearch(d.name, _query))
+        .toList();
 
-    // Calendriers, filtrés de la même façon
+    // Calendriers et frises, filtrés de la même façon
     final List<Calendar> calendars =
-        _calendars.where((c) => matchesSearch(c.name, _query)).toList();
+        _calendars.where((c) => _isShown(c.id) && matchesSearch(c.name, _query)).toList();
+    final List<Timeline> timelines =
+        _timelines.where((t) => _isShown(t.id) && matchesSearch(t.name, _query)).toList();
 
     // Recherche en cours : l'onglet Dossiers montre les résultats de
-    // TOUTE l'appli (dossiers, notes, fiches, cartes), avec leur chemin
+    // TOUTE l'appli (dossiers, notes, cartes, scènes…), avec leur chemin
     final bool searching = _query.trim().isNotEmpty;
     final List<Object> results = searching ? _searchResults(sortMode) : const [];
 
@@ -165,7 +197,12 @@ class _HomeScreenState extends State<HomeScreen>
         (icon: TabIcon.folder(), label: 'Dossiers'),
         // Icône PROVISOIRE (livre ouvert de Flutter), en attendant son dessin
         (icon: TabIcon.flutter(Icons.auto_stories), label: 'Dictionnaires'),
-        (icon: TabIcon.flutter(calendarIcon), label: 'Calendriers'),
+        (
+          // (un peu plus étroit et plus haut que le dessin)
+          icon: TabIcon.image('onglet_chronologie.png',
+              scale: 0.8, stretchX: 0.9, stretchY: 1.12),
+          label: 'Chronologie',
+        ),
         (icon: TabIcon.image('onglet_template.png'), label: 'Templates'),
       ],
       tabController: _tabController,
@@ -189,11 +226,8 @@ class _HomeScreenState extends State<HomeScreen>
           itemCount: dictionaries.length,
           itemBuilder: (context, index) => _buildDictionaryTile(dictionaries[index]),
         ),
-        // Onglet Calendriers
-        ItemGrid(
-          itemCount: calendars.length,
-          itemBuilder: (context, index) => _buildCalendarTile(calendars[index]),
-        ),
+        // Onglet Chronologie : deux sections, « Calendriers » puis « Frises »
+        _buildChronologyTab(calendars, timelines),
         // Onglet Templates : deux sections, « Fiches » puis « Rubriques »
         _buildTemplatesTab(templates, rubricTemplates),
       ],
@@ -221,9 +255,11 @@ class _HomeScreenState extends State<HomeScreen>
     List<Sheet> sheets,
     List<Rubric> rubrics,
     List<MapModel> maps,
+    List<Scene> scenes,
     List<Dictionary> dictionaries,
     List<DictionaryWord> words, // mots de tous les dictionnaires
     List<Calendar> calendars,
+    List<Timeline> timelines,
     // Étiquettes de chaque objet : ID → ses étiquettes (voir TagService)
     Map<String, List<Tag>> tags,
   })? _everything;
@@ -243,9 +279,11 @@ class _HomeScreenState extends State<HomeScreen>
     final sheets = await SheetService().getAllSheets();
     final rubrics = await RubricService().getAllRubrics();
     final maps = await MapService().getAllMaps();
+    final scenes = await SceneService().getAllScenes();
     final dictionaries = await DictionaryService().getAllDictionaries();
     final words = await DictionaryService().getAllWords();
     final calendars = await CalendarService().getAllCalendars();
+    final timelines = await TimelineService().getAllTimelines();
     final tags = await TagService().tagsByObject();
     if (!mounted) return;
     setState(() => _everything = (
@@ -254,9 +292,11 @@ class _HomeScreenState extends State<HomeScreen>
           sheets: sheets,
           rubrics: rubrics,
           maps: maps,
+          scenes: scenes,
           dictionaries: dictionaries,
           words: words,
           calendars: calendars,
+          timelines: timelines,
           tags: tags,
         ));
   }
@@ -278,12 +318,43 @@ class _HomeScreenState extends State<HomeScreen>
       ...data.sheets.where((s) => _matches(s.id, s.name)),
       ...data.rubrics.where((r) => _matches(r.id, r.name)),
       ...data.maps.where((m) => _matches(m.id, m.name)),
+      ...data.scenes.where((s) => _matches(s.id, s.name)),
       // Dictionnaires et mots : par leur nom seulement (pas d'étiquettes)
       ...data.dictionaries.where((d) => matchesSearch(d.name, _query)),
       ...data.words.where((w) => matchesSearch(w.name, _query)),
-      // Calendriers : pareil, par leur nom seulement
+      // Calendriers et frises : pareil, par leur nom seulement
       ...data.calendars.where((c) => matchesSearch(c.name, _query)),
-    ], sortMode);
+      ...data.timelines.where((t) => matchesSearch(t.name, _query)),
+    ].where(_isResultShown).toList(), sortMode);
+  }
+
+  /// Le tutoriel est-il montré ? (Réglage, relu à chaque build.)
+  bool _showTutorial = true;
+
+  /// Faux si l'objet [id] fait partie du tutoriel et qu'il est masqué.
+  bool _isShown(String? id) => _showTutorial || !isTutorialId(id);
+
+  /// Pareil pour un résultat de la recherche, qui peut aussi être RANGÉ
+  /// dans le tutoriel (dans un de ses dossiers, ou de ses dictionnaires).
+  bool _isResultShown(Object item) {
+    if (_showTutorial) return true;
+    if (item is DictionaryWord) return _isShown(item.parentDictionary);
+    if (!_isShown(idOf(item))) return false;
+    final String? parent = switch (item) {
+      final Folder f => f.parentFolder,
+      final Note n => n.parentFolder,
+      final Sheet s => s.parentFolder,
+      final Rubric r => r.parentFolder,
+      final MapModel m => m.parentFolder,
+      final Scene s => s.parentFolder,
+      _ => null, // dictionnaire, calendrier, frise : pas de dossier
+    };
+    // On remonte de dossier en dossier jusqu'à la racine
+    final Map<String, Folder> byId = {for (final f in _everything!.folders) f.id: f};
+    for (String? id = parent; id != null; id = byId[id]?.parentFolder) {
+      if (!_isShown(id)) return false;
+    }
+    return true;
   }
 
   /// Les étiquettes de [item] trouvées par la recherche, affichées en
@@ -322,9 +393,11 @@ class _HomeScreenState extends State<HomeScreen>
       final Sheet s => (s.name, s.parentFolder, SheetScreen(sheet: s)),
       final Rubric r => (r.name, r.parentFolder, RubricScreen(rubric: r)),
       final MapModel m => (m.name, m.parentFolder, MapScreen(map: m)),
+      final Scene s => (s.name, s.parentFolder, SceneScreen(scene: s)),
       // Dictionnaire : pas de dossier parent, donc pas de chemin
       final Dictionary d => (d.name, null, DictionaryScreen(dictionary: d)),
       final Calendar c => (c.name, null, CalendarScreen(calendar: c)),
+      final Timeline t => (t.name, null, TimelineScreen(timeline: t)),
       _ => ('', null, const SizedBox.shrink()),
     };
     final String path = _pathOf(parent);
@@ -378,12 +451,12 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   /// Après une action sur un résultat : recharge les résultats, les
-  /// dossiers, les dictionnaires et les calendriers de l'accueil.
+  /// dossiers, les dictionnaires, les calendriers et les frises de l'accueil.
   void _refreshAfterChange() {
     if (!mounted) return;
     _loadEverything();
     _loadDictionaries();
-    _loadCalendars();
+    _loadChronology();
     context.read<FolderProvider>().loadFolders(null);
   }
 
@@ -434,7 +507,7 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   /// Tuile d'un calendrier (icône Flutter coloriée). Mêmes gestes que les
-  /// dictionnaires (pas encore d'export).
+  /// dictionnaires.
   Widget _buildCalendarTile(Calendar calendar) {
     return GridItem(
       image: objectIconOf(calendar, size: FramedDesign.gridIconSize),
@@ -443,12 +516,31 @@ class _HomeScreenState extends State<HomeScreen>
         context,
         calendar,
         iconRect,
-        onChanged: _loadCalendars,
+        onChanged: _loadChronology,
       ),
       onOpen: () => Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => CalendarScreen(calendar: calendar)),
-      ).then((_) => _loadCalendars()),
+      ).then((_) => _loadChronology()),
+    );
+  }
+
+  /// Tuile d'une frise (icône Flutter coloriée). Mêmes gestes que les
+  /// calendriers.
+  Widget _buildTimelineTile(Timeline timeline) {
+    return GridItem(
+      image: objectIconOf(timeline, size: FramedDesign.gridIconSize),
+      name: timeline.name,
+      onContextMenu: (iconRect) => showItemMenu(
+        context,
+        timeline,
+        iconRect,
+        onChanged: _loadChronology,
+      ),
+      onOpen: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => TimelineScreen(timeline: timeline)),
+      ).then((_) => _loadChronology()),
     );
   }
 
@@ -496,6 +588,30 @@ class _HomeScreenState extends State<HomeScreen>
 
 
   //////////////////////////////////////////////////////
+  //                ONGLET CHRONOLOGIE                //
+  //////////////////////////////////////////////////////
+
+  /// L'onglet Chronologie : les calendriers, puis les frises, chacun sous
+  /// son titre (comme l'onglet Templates).
+  Widget _buildChronologyTab(List<Calendar> calendars, List<Timeline> timelines) {
+    return SectionedItemGrid(sections: [
+      (
+        title: 'Calendriers',
+        itemCount: calendars.length,
+        cellHeight: FramedDesign.gridCellHeight,
+        itemBuilder: (context, index) => _buildCalendarTile(calendars[index]),
+      ),
+      (
+        title: 'Frises',
+        itemCount: timelines.length,
+        cellHeight: FramedDesign.gridCellHeight,
+        itemBuilder: (context, index) => _buildTimelineTile(timelines[index]),
+      ),
+    ]);
+  }
+
+
+  //////////////////////////////////////////////////////
   //                 ONGLET TEMPLATES                 //
   //////////////////////////////////////////////////////
 
@@ -503,18 +619,19 @@ class _HomeScreenState extends State<HomeScreen>
   /// dans une seule zone qui défile (voir SectionedItemGrid).
   Widget _buildTemplatesTab(List<SheetTemplate> sheetTemplates, List<RubricTemplate> rubricTemplates) {
     return SectionedItemGrid(sections: [
+      // Rubriques puis fiches : même ordre que dans les dossiers
+      (
+        title: 'Rubriques',
+        itemCount: rubricTemplates.length,
+        cellHeight: FramedDesign.gridCellHeight,
+        itemBuilder: (context, index) => _buildRubricTemplateTile(context, rubricTemplates[index]),
+      ),
       (
         title: 'Fiches',
         itemCount: sheetTemplates.length,
         // Un peu plus hautes : la taille des pages s'affiche dessous
         cellHeight: FramedDesign.gridCellHeight + 16,
         itemBuilder: (context, index) => _buildTemplateTile(context, sheetTemplates[index]),
-      ),
-      (
-        title: 'Rubriques',
-        itemCount: rubricTemplates.length,
-        cellHeight: FramedDesign.gridCellHeight,
-        itemBuilder: (context, index) => _buildRubricTemplateTile(context, rubricTemplates[index]),
       ),
     ]);
   }
@@ -533,7 +650,8 @@ class _HomeScreenState extends State<HomeScreen>
       // L'image du thème sert de fenêtre (cadre doré déjà dessiné)
       background: 'add_menu_home.png',
       // 2 lignes de 3 : Importer, Dossier, Dictionnaire / Calendrier,
-      // Template de fiche, Template de rubrique
+      // Template de fiche, Template de rubrique. (Une frise se crée en même
+      // temps qu'une scène, dans un dossier : voir CreateSceneDialog.)
       rowLengths: const [3, 3],
       [
         (
@@ -574,13 +692,14 @@ class _HomeScreenState extends State<HomeScreen>
     if (!context.mounted) return;
     switch (choice) {
       case 'import':
-        // Fichier .mytho à l'accueil (une note, fiche ou carte seule va
+        // Fichier .mytho à l'accueil (une note, fiche, carte ou scène seule va
         // dans le dossier « Import », voir ImportService), puis rechargement
         if (await importFromFile(context, null) && context.mounted) {
           context.read<FolderProvider>().loadFolders(null);
           context.read<SheetTemplateProvider>().loadTemplates();
           context.read<RubricTemplateProvider>().loadTemplates();
           _loadDictionaries(); // un dictionnaire a pu arriver
+          _loadChronology(); // pareil : un calendrier, une frise
         }
       case 'folder': _showCreateFolderDialog(context);
       case 'dictionary': _showCreateDictionaryDialog(context);
@@ -728,13 +847,13 @@ class _HomeScreenState extends State<HomeScreen>
     final NavigatorState navigator = Navigator.of(context);
     final Calendar? calendar = await CreateCalendarDialog.show(context);
     if (calendar == null) return; // annulé
-    _showTab(_calendarsTab);
-    await _loadCalendars();
+    _showTab(_chronologyTab);
+    await _loadChronology();
     if (!navigator.mounted) return;
     await navigator.push(MaterialPageRoute(
       builder: (context) => CalendarScreen(calendar: calendar),
     ));
-    await _loadCalendars(); // au retour
+    await _loadChronology(); // au retour
   }
 
   void _showCreateFolderDialog(BuildContext context) {
@@ -793,6 +912,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   void dispose() {
+    appRouteObserver.unsubscribe(this);
     _tabController.dispose();
     super.dispose();
   }

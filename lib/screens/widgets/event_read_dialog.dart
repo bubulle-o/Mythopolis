@@ -92,6 +92,9 @@ class _EventReadDialogState extends State<EventReadDialog> {
   String _dates(EventSpan span, CalendarMath calendarMath) {
     final String first = calendarMath.dateLabel(span.firstDay);
     final String last = calendarMath.dateLabel(span.lastDay);
+    // Naissance, mort : juste le jour, jamais l'heure, même vu d'un calendrier
+    // associé (minuit sert seulement à trouver quel jour c'est là-bas)
+    if (span.event.isBirth) return first;
     final bool oneDay = span.firstDay == span.lastDay;
     // Des jours entiers : pas d'heures. (Un jour entier d'un calendrier
     // associé peut commencer ici en pleine journée.)
@@ -103,14 +106,23 @@ class _EventReadDialogState extends State<EventReadDialog> {
     return oneDay ? '$first, $from – $to' : '$first, $from\n→ $last, $to';
   }
 
+  /// « Naissance : 3 Janvier, an 3 », puis « Mort : … » s'il y en a une,
+  /// aux dates de [calendarMath].
+  String _lifeDates(EventLife life, CalendarMath calendarMath) {
+    final EventSpan? death = life.death;
+    return 'Naissance : ${_dates(life.birth, calendarMath)}'
+        '${death == null ? '' : '\nMort : ${_dates(death, calendarMath)}'}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final CalendarEvent event = widget.span.event;
+    final CalendarMath calendarMath = widget.calendarMath;
     final Size screen = MediaQuery.sizeOf(context);
     final String? placeTarget = event.placeTarget;
     final RelatedCalendar? origin = widget.origin;
     return FramedDialog(
-      title: Text(event.name),
+      title: Text(widget.span.title),
       content: SizedBox(
         width: math.min(480, screen.width * 0.9),
         child: ConstrainedBox(
@@ -124,18 +136,31 @@ class _EventReadDialogState extends State<EventReadDialog> {
                   event.icon == null
                       ? Icon(Icons.circle, size: 18, color: Color(event.color))
                       : EventIcon(design: event.icon!, color: event.color, size: 18),
-                  Text(_dates(widget.span, widget.calendarMath)),
+                  Text(_dates(widget.span, calendarMath)),
                 ),
-                // Son calendrier, et sa date là-bas
+                // Naissance : ses deux dates, et la fiche de la personne
+                if (event.isBirth)
+                  _buildLine(
+                    const Icon(Icons.cake_outlined, size: 18),
+                    Text(_lifeDates(
+                      origin?.lifeOf(event, calendarMath) ?? calendarMath.lifeOf(event),
+                      calendarMath,
+                    )),
+                  ),
+                if (event.birthTarget case final String target)
+                  _buildLine(const Icon(Icons.person_outline, size: 18), _buildPills([target])),
+                // Son calendrier, et ses dates là-bas
                 if (origin != null)
                   _buildLine(
                     const Icon(Icons.calendar_month, size: 18),
                     Text('${origin.calendar.name}\n'
-                        '${_dates(widget.span.original!, origin.calendarMath)}'),
+                        '${event.isBirth ? _lifeDates(origin.calendarMath.lifeOf(event), origin.calendarMath) : _dates(widget.span.original!, origin.calendarMath)}'),
                   ),
-                if (event.repeat != null)
-                  _buildLine(const Icon(Icons.repeat, size: 18),
-                      Text((origin?.calendarMath ?? widget.calendarMath).repeatLabel(event))),
+                if (!event.isBirth)
+                  _buildLine(
+                    const Icon(Icons.repeat, size: 18),
+                    Text((origin?.calendarMath ?? calendarMath).repeatLabel(event)),
+                  ),
                 if (event.place.isNotEmpty)
                   _buildLine(
                     const Icon(Icons.place_outlined, size: 18),
@@ -150,9 +175,9 @@ class _EventReadDialogState extends State<EventReadDialog> {
                       ),
                     ),
                   ),
-                if (event.participants.isNotEmpty)
+                if (event.participants.isNotEmpty || event.writtenParticipants.isNotEmpty)
                   _buildLine(const Icon(Icons.people_outline, size: 18),
-                      _buildPills(event.participants)),
+                      _buildPills(event.participants, texts: event.writtenParticipants)),
                 if (event.links.isNotEmpty)
                   _buildLine(const Icon(Icons.link, size: 18), _buildPills(event.links)),
                 if (_description case final QuillController description)
@@ -211,14 +236,15 @@ class _EventReadDialogState extends State<EventReadDialog> {
         ),
       );
 
-  /// Les objets [ids], en pastilles cliquables.
-  Widget _buildPills(List<String> ids) => Wrap(
+  /// Les objets [ids], en pastilles cliquables, puis les simples [texts].
+  Widget _buildPills(List<String> ids, {List<String> texts = const []}) => Wrap(
         spacing: 8,
         runSpacing: 6,
         children: [
           for (final String id in ids)
             if (_objects[id] case final ObjectNode node)
               ObjectPill(node: node, onTap: () => openObject(context, id)),
+          for (final String text in texts) ObjectPill.text(text),
         ],
       );
 

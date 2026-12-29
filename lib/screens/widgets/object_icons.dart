@@ -16,7 +16,10 @@ import 'package:mythopolis/models/sheet.dart';
 import 'package:mythopolis/models/sheet_template.dart';
 import 'package:mythopolis/models/rubric.dart';
 import 'package:mythopolis/models/rubric_template.dart';
+import 'package:mythopolis/models/scene.dart';
+import 'package:mythopolis/models/timeline.dart';
 import 'package:mythopolis/screens/widgets/color_choice_dialog.dart';
+import 'package:mythopolis/screens/widgets/tag_pill.dart';
 import 'package:mythopolis/utils/icon_textures.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
@@ -75,31 +78,107 @@ const _Disc _sealDisc = (x: 0.5352, y: 0.4609, radius: 0.0742);
 /// Le rond du timbre (mesuré sur template_rubric.png).
 const _Disc _stampDisc = (x: 0.5, y: 0.502, radius: 0.2114);
 
-/// Assombrissement de l'icône posée sur un sceau : elle a la couleur (ou
-/// la texture) du sceau, multipliée par ce gris (60 % de la lumière).
-const Color _sealIconShade = Color(0xFF999999);
+/// Assombrissement de l'icône posée sur un sceau : c'est le gris EXACT du
+/// cercle dans rubric_sceau_default.png (176, 176, 176). L'icône et le
+/// cercle, multipliés par la couleur (ou la texture) du sceau, ont donc
+/// toujours la même teinte.
+const Color _sealIconShade = Color(0xFFB0B0B0);
+
+/// Taille d'une icône globale dans son rond : son plus long côté, en
+/// nombre de rayons. Un peu plus grande sur le sceau, tout petit dans la
+/// grille (au-delà de 1,5, le manche de la hache touche le cercle).
+const double _stampIconScale = 1.35;
+const double _sealIconScale = 1.48;
+
+/// Épaississement des traits de l'icône sur le sceau, en pixels : dans la
+/// grille elle ne fait que 11 px, et ses traits fins ne se verraient pas.
+/// (En pixels, et non en proportion : l'icône affichée en grand, dans
+/// « Design… », garde presque ses traits d'origine. Au-delà de 0,3, elle
+/// devient une tache.)
+const double _sealIconBold = 0.25;
 
 /// L'icône globale [asset], de la couleur [color], au milieu du rond
 /// [disc] d'une image affichée dans une case de [size].
-/// [shade] : gris par lequel la couleur est assombrie (null = non).
-Widget _iconInDisc(String asset, _Disc disc, double size, int color, {Color? shade}) {
-  // Côté de l'icône : 1,35 × le rayon → ses coins restent dans le rond
-  final double side = disc.radius * 1.35 * size;
-  final Widget icon = _layer(asset, side, color);
+/// [scale] : sa taille, en nombre de rayons du rond ;
+/// [shade] : gris par lequel la couleur est assombrie (null = non) ;
+/// [bold] : épaississement des traits, en pixels (0 = aucun).
+Widget _iconInDisc(String asset, _Disc disc, double size, int color,
+    {required double scale, Color? shade, double bold = 0}) {
+  final double side = disc.radius * scale * size;
+  final Widget image = _Layer(asset, side, color, null, shade: shade);
+  // Traits épaissis : la même image, dessinée 5 fois, au milieu et un peu
+  // décalée vers chaque coin. La teinte ne change pas, les traits trop
+  // fins (donc presque transparents) redeviennent pleins.
+  final Widget icon = bold == 0
+      ? image
+      : Stack(clipBehavior: Clip.none, children: [
+          image,
+          for (final double dx in [-bold, bold])
+            for (final double dy in [-bold, bold])
+              Transform.translate(offset: Offset(dx, dy), child: image),
+        ]);
   return Positioned(
     left: disc.x * size - side / 2,
     top: disc.y * size - side / 2,
-    child: shade == null
-        ? icon
-        : ColorFiltered(colorFilter: ColorFilter.mode(shade, BlendMode.modulate), child: icon),
+    child: icon,
   );
 }
 
 /// L'icône Flutter des cartes : une boussole.
 const IconData mapIcon = Icons.explore;
 
-/// L'icône Flutter des calendriers (aussi celle de leur onglet).
+/// L'icône Flutter des calendriers.
 const IconData calendarIcon = Icons.calendar_month;
+
+/// Le « nom » de l'icône des frises, pour les menus et les boutons. Elle
+/// n'est jamais montrée telle quelle : [SmallIcon] dessine frise.png à sa
+/// place.
+const IconData timelineIcon = Icons.timeline;
+
+/// L'image des frises : un rond et une flèche, blancs, rognés au plus près
+/// (480 × 177 px : en largeur, pas carrée).
+const String _timelineImage = '$_folder/frise.png';
+
+/// Dans la grille, la frise occupe 90 % de la largeur de sa case.
+const double _timelineScale = 0.9;
+
+/// Une petite icône de menu ou de bouton : l'icône Flutter [icon], sauf
+/// pour les frises ([timelineIcon]), qui ont leur image.
+/// [size] et [color] : si absents, ceux du bouton autour, comme pour Icon.
+class SmallIcon extends StatelessWidget {
+  final IconData icon;
+  final double? size;
+  final Color? color;
+
+  const SmallIcon(this.icon, {super.key, this.size, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    if (icon != timelineIcon) return Icon(icon, size: size, color: color);
+    // Taille et couleur que le bouton donne à ses icônes
+    final IconThemeData theme = IconTheme.of(context);
+    final Color tint = color ?? theme.color ?? Colors.white;
+    return _layer(_timelineImage, size ?? theme.size ?? 24, tint.toARGB32());
+  }
+}
+
+/// Le carré vide au milieu de la pellicule (scene.png) : son début, à gauche
+/// et en haut, et son côté, en fractions de la case. (Mesuré sur l'image, et
+/// agrandi d'un rien : l'image de la scène passe sous le bord.)
+const double _filmHoleStart = 0.2;
+const double _filmHoleSide = 0.6;
+
+/// Les couches d'une scène : son image [image] (null = aucune) dans le carré
+/// de la pellicule, puis la pellicule, coloriée de [color].
+List<Widget> _sceneLayers(double size, int color, String? image) => [
+      if (image != null)
+        Positioned(
+          left: size * _filmHoleStart,
+          top: size * _filmHoleStart,
+          child: _layer(image, size * _filmHoleSide),
+        ),
+      _layer('$_folder/scene.png', size, color),
+    ];
 
 /// Une icône Flutter [icon] de taille [size], de la couleur [color] (ARGB)
 /// ou TEXTURÉE (doré, marbre) si c'est une texture : la texture est
@@ -204,7 +283,26 @@ class _Layer extends StatelessWidget {
   final int? color;
   final BlendMode? blend;
 
-  const _Layer(this.asset, this.size, this.color, this.blend);
+  /// Gris par lequel la couleur (ou la texture) est assombrie (null = non).
+  /// Ne PAS le remplacer par un widget ColorFiltered autour de l'image :
+  /// sous Windows, il n'a plus d'effet dès qu'une texture (ShaderMask) est
+  /// à l'écran, et l'icône devient invisible sur son sceau.
+  final Color? shade;
+
+  const _Layer(this.asset, this.size, this.color, this.blend, {this.shade});
+
+  /// La couleur [base], assombrie par [shade] (multiplication, comme les
+  /// gris des images : blanc = inchangé).
+  Color _shaded(Color base) {
+    final Color? gray = shade;
+    if (gray == null) return base;
+    return Color.from(
+      alpha: base.a,
+      red: base.r * gray.r,
+      green: base.g * gray.g,
+      blue: base.b * gray.b,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -219,18 +317,19 @@ class _Layer extends StatelessWidget {
     if (texture != null) {
       if (!IconTextures.isLoaded(texture)) {
         // Image pas (encore) chargée : la couleur unie la plus proche
-        return _Layer(asset, size, texture.plain, blend);
+        return _Layer(asset, size, texture.plain, blend, shade: shade);
       }
       return ShaderMask(
         blendMode: BlendMode.modulate,
         shaderCallback: (bounds) => IconTextures.shaderFor(texture, bounds)!,
-        child: _image(pixels, null, null),
+        // (assombrie : l'image blanche devient d'abord grise)
+        child: _image(pixels, shade, shade == null ? null : BlendMode.modulate),
       );
     }
 
     return _image(
       pixels,
-      color == null ? null : Color(color!),
+      color == null ? null : _shaded(Color(color!)),
       color == null ? null : (blend ?? BlendMode.modulate),
     );
   }
@@ -305,7 +404,11 @@ String? defaultDesignOf(ObjectKind kind) => switch (kind) {
       ObjectKind.rubric => Rubric.defaultIconDesign,
       ObjectKind.rubricTemplate => RubricTemplate.defaultIconDesign,
       ObjectKind.pin => MapPin.defaultIconDesign,
-      ObjectKind.sheetTemplate || ObjectKind.dictionary || ObjectKind.calendar => null,
+      ObjectKind.sheetTemplate ||
+      ObjectKind.dictionary ||
+      ObjectKind.calendar ||
+      ObjectKind.timeline ||
+      ObjectKind.scene => null,
     };
 
 /// L'apparence d'un NOUVEL objet de type [kind] : son design par défaut
@@ -331,6 +434,8 @@ ObjectKind? kindOf(Object item) => switch (item) {
       RubricTemplate() => ObjectKind.rubricTemplate,
       Dictionary() => ObjectKind.dictionary,
       Calendar() => ObjectKind.calendar,
+      Timeline() => ObjectKind.timeline,
+      Scene() => ObjectKind.scene,
       _ => null,
     };
 
@@ -351,6 +456,9 @@ IconStyle? styleOf(Object item) => switch (item) {
       final Dictionary d => IconStyle('', d.color == null ? [] : [d.color!]),
       // Calendrier : une couleur, celle de l'icône (même règle)
       final Calendar c => IconStyle('', c.color == null ? [] : [c.color!]),
+      // Frise, scène : pareil
+      final Timeline t => IconStyle('', t.color == null ? [] : [t.color!]),
+      final Scene s => IconStyle('', s.color == null ? [] : [s.color!]),
       _ => null,
     };
 
@@ -364,7 +472,12 @@ Widget objectIconOf(Object item, {double size = 24, Color? noteColor}) {
   if (kind == null || style == null) {
     return Icon(Icons.note, size: size, color: noteColor);
   }
-  return ObjectIcon(kind: kind, style: style, size: size);
+  return ObjectIcon(
+    kind: kind,
+    style: style,
+    size: size,
+    image: item is Scene ? item.timelineImagePath : null,
+  );
 }
 
 /// Icône d'un objet : ses couches empilées, chacune coloriée.
@@ -373,9 +486,11 @@ Widget objectIconOf(Object item, {double size = 24, Color? noteColor}) {
 /// - rubrique : rouleau colorié, ruban colorié, puis le sceau du design
 ///   (colorié s'il est coloriable) ;
 /// - carte : la boussole (icône Flutter), de sa couleur ;
+/// - frise : le rond et la flèche (frise.png), de sa couleur ;
+/// - scène : son image, puis la pellicule coloriée ;
 /// - template : chevalet (jamais colorié), puis le canva colorié ;
 /// - template de rubrique : le timbre colorié, puis l'icône globale
-///   choisie, en noir, dans son rond.
+///   choisie, en noir ou en blanc, dans son rond.
 class ObjectIcon extends StatelessWidget {
   final ObjectKind kind;
   final IconStyle style;
@@ -385,12 +500,16 @@ class ObjectIcon extends StatelessWidget {
   /// ruban (fenêtre de choix du design).
   final bool sealOnly;
 
+  /// Scène : son image personnelle, dans la pellicule (null = aucune).
+  final String? image;
+
   const ObjectIcon({
     super.key,
     required this.kind,
     required this.style,
     this.size = 24,
     this.sealOnly = false,
+    this.image,
   });
 
   /// Les couches du design, de taille [layerSize] : chaque couche
@@ -407,18 +526,19 @@ class ObjectIcon extends StatelessWidget {
   }
 
   /// Rubrique : les couches du sceau, puis l'icône globale dans son rond
-  /// (s'il y en a une), de la couleur du sceau en plus foncé.
+  /// (s'il y en a une), de la même teinte que le cercle du sceau.
   List<Widget> _sealLayers(List<int> sealColors, double layerSize) {
     final String? icon = IconCatalog.globalIcon(style.design);
     return [
       ..._designLayers(sealColors, layerSize),
       if (icon != null)
-        _iconInDisc(icon, _sealDisc, layerSize, sealColors.first, shade: _sealIconShade),
+        _iconInDisc(icon, _sealDisc, layerSize, sealColors.first,
+            scale: _sealIconScale, shade: _sealIconShade, bold: _sealIconBold),
     ];
   }
 
-  /// Template de rubrique : le timbre, puis l'icône globale en noir dans
-  /// son rond (s'il y en a une).
+  /// Template de rubrique : le timbre, puis l'icône globale dans son rond
+  /// (s'il y en a une), en noir ou en blanc selon la couleur du timbre.
   Widget _buildStamp(int stampColor) {
     final String? icon = IconCatalog.globalIcon(style.design);
     final double stampSize = size * _stampScale;
@@ -429,7 +549,10 @@ class ObjectIcon extends StatelessWidget {
           dimension: stampSize,
           child: Stack(children: [
             _layer(IconCatalog.rubricTemplateStamp, stampSize, stampColor),
-            if (icon != null) _iconInDisc(icon, _stampDisc, stampSize, 0xFF000000), // noir
+            // Noir ou blanc : même règle que le texte des étiquettes
+            if (icon != null)
+              _iconInDisc(icon, _stampDisc, stampSize, TagPill.textColorOn(stampColor).toARGB32(),
+                  scale: _stampIconScale),
           ]),
         ),
       ),
@@ -445,6 +568,13 @@ class ObjectIcon extends StatelessWidget {
     if (kind == ObjectKind.map) return _FlutterIcon(mapIcon, size, colors.first);
     // Calendrier : pareil, avec l'icône calendrier
     if (kind == ObjectKind.calendar) return _FlutterIcon(calendarIcon, size, colors.first);
+    // Frise : son image coloriée, centrée dans la case
+    if (kind == ObjectKind.timeline) {
+      return SizedBox.square(
+        dimension: size,
+        child: Center(child: _layer(_timelineImage, size * _timelineScale, colors.first)),
+      );
+    }
     // Rubrique : un peu plus petite ; rouleau (1re couleur), ruban (2e
     // couleur), puis le sceau (les couleurs suivantes). Icône complète
     // (design de l'utilisateur) : ses couches seules.
@@ -480,7 +610,9 @@ class ObjectIcon extends StatelessWidget {
           ObjectKind.map ||
           ObjectKind.rubric ||
           ObjectKind.rubricTemplate ||
-          ObjectKind.calendar => const [],
+          ObjectKind.calendar ||
+          ObjectKind.timeline => const [],
+          ObjectKind.scene => _sceneLayers(size, colors.first, image),
           ObjectKind.sheetTemplate => [
               _layer('$_folder/template_back.png', size), // pas de couleur
               _layer('$_folder/template_canva.png', size, colors.first),
@@ -614,8 +746,12 @@ Widget whiteObjectIcon(ObjectKind kind, {double size = 24}) {
     return ObjectIcon(kind: kind, style: defaultStyle, size: size);
   }
 
-  // Dictionnaire, calendrier : comme dans la grille, couleur par défaut
-  if (kind == ObjectKind.dictionary || kind == ObjectKind.calendar) {
+  // Dictionnaire, calendrier, frise, scène : comme dans la grille, couleur
+  // par défaut
+  if (kind == ObjectKind.dictionary ||
+      kind == ObjectKind.calendar ||
+      kind == ObjectKind.timeline ||
+      kind == ObjectKind.scene) {
     return ObjectIcon(kind: kind, style: const IconStyle('', []), size: size);
   }
 

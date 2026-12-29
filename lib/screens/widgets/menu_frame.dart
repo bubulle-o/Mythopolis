@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/providers/settings_provider.dart';
+import 'package:mythopolis/screens/widgets/object_icons.dart' show SmallIcon;
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
 import 'package:provider/provider.dart';
@@ -130,6 +131,8 @@ class MenuLook {
         colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: brightness).copyWith(
           primary: accent,           // boutons, champ actif, coches…
           onPrimary: onAccent,
+          // liens des textes (null = couleur de Flutter, inchangée)
+          secondary: appTheme == AppTheme.dark ? AppColors.darkLink : null,
           surface: surface,
           onSurface: text,           // texte
           onSurfaceVariant: text,    // icônes des listes, libellés des champs
@@ -495,7 +498,8 @@ class _MenuRowState extends State<MenuRow> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (widget.icon != null) ...[
-                Icon(widget.icon, size: 20, color: color),
+                // (SmallIcon : les frises ont leur propre image)
+                SmallIcon(widget.icon!, size: 20, color: color),
                 const SizedBox(width: 12),
               ],
               Flexible(child: Text(widget.label, style: TextStyle(color: color))),

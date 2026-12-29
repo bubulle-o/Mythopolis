@@ -1,5 +1,6 @@
 import 'package:mythopolis/models/rating_zone.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service responsable des opérations CRUD sur les jauges posées sur une
 /// page (table `ratingZones`). Même fonctionnement que les autres zones :
@@ -36,7 +37,7 @@ class RatingZoneService {
   /// Génère un ID unique incrémental au format "ratingZone_00000001".
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    final String? lastId = (await db.rawQuery('SELECT MAX(id) FROM ratingZones'))
+    final String? lastId = (await db.rawQuery('SELECT MAX(id) FROM ratingZones $notTutorial'))
         .first['MAX(id)'] as String?;
     final int nextId =
         lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;

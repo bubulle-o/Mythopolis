@@ -29,7 +29,7 @@ class LinkCleaner {
 
   /// Un ID d'objet vers lequel un lien interne peut pointer.
   /// (word_… : un mot du dictionnaire.)
-  static final RegExp _internalId = RegExp(r'^(folder|note|sheet|map|rubric|word)_\d+$');
+  static final RegExp _internalId = RegExp(r'^(folder|note|sheet|map|rubric|scene|word)_(tuto_)?\d+$');
 
   /// Tous les IDs des objets qui peuvent être la cible d'un lien (ou
   /// porter des étiquettes), en SQL. (Les mots du dictionnaire n'ont pas
@@ -37,15 +37,18 @@ class LinkCleaner {
   static const String _existingIds = '''
     SELECT id FROM folders UNION SELECT id FROM notes
     UNION SELECT id FROM sheets UNION SELECT id FROM maps
-    UNION SELECT id FROM rubrics UNION SELECT id FROM dictionaryWords
+    UNION SELECT id FROM rubrics UNION SELECT id FROM scenes
+    UNION SELECT id FROM dictionaryWords
   ''';
 
   /// Les textes Quill (Delta JSON) de l'appli qui peuvent contenir des
-  /// liens : texte des notes, zones de texte (contenu et placeholder des
+  /// liens : texte des notes et des scènes, zones de texte (contenu et placeholder des
   /// templates), bulles des pins, définitions des mots du dictionnaire,
   /// descriptions des évènements.
   static const List<(String table, String column)> _textColumns = [
     ('notes', 'content'),
+    ('scenes', 'content'),
+    ('sceneParticipants', 'effect'),
     ('textZones', 'content'),
     ('textZones', 'placeholder'),
     ('pins', 'content'),
@@ -94,6 +97,15 @@ class LinkCleaner {
         'AND value NOT IN ($_existingIds)');
     await db.rawUpdate('UPDATE calendarEvents SET placeTarget = NULL '
         'WHERE placeTarget IS NOT NULL AND placeTarget NOT IN ($_existingIds)');
+    // Pareil pour le lieu d'une scène
+    await db.rawUpdate('UPDATE scenes SET placeTarget = NULL '
+        'WHERE placeTarget IS NOT NULL AND placeTarget NOT IN ($_existingIds)');
+    // Et les liens de ses participants
+    await db.rawDelete(
+        'DELETE FROM sceneParticipantLinks WHERE objectId NOT IN ($_existingIds)');
+    // Et la fiche (ou note, rubrique) d'une naissance
+    await db.rawUpdate('UPDATE calendarEvents SET birthTarget = NULL '
+        'WHERE birthTarget IS NOT NULL AND birthTarget NOT IN ($_existingIds)');
 
     // Étiquettes posées sur des objets qui n'existent plus : retirées.
     // (Même raison que pour les liens : l'ID d'un objet supprimé sera

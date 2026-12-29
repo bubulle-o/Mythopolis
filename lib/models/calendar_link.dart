@@ -125,15 +125,30 @@ class RelatedCalendar {
     final int to = daysDuring(last, hoursPerDay).last.dayNumber;
     return [
       for (final CalendarEvent event in events)
-        for (final EventSpan span in calendarMath.occurrencesOf(event, from, to))
-          if (_convert(span, viewed) case final EventSpan converted
-              when converted.firstDay <= last && converted.lastDay >= first)
-            converted,
+        if (event.isBirth)
+          // Les anniversaires sont recalculés dans le calendrier regardé
+          ...viewed.occurrencesOfLife(lifeOf(event, viewed), first, last)
+        else
+          for (final EventSpan span in calendarMath.occurrencesOf(event, from, to))
+            if (convert(span, viewed) case final EventSpan converted
+                when converted.firstDay <= last && converted.lastDay >= first)
+              converted,
     ];
   }
 
+  /// La naissance et la mort de [event] (d'ici), aux jours et aux heures du
+  /// calendrier [viewed].
+  EventLife lifeOf(CalendarEvent event, CalendarMath viewed) {
+    final EventLife life = calendarMath.lifeOf(event);
+    final EventSpan? death = life.death;
+    return (
+      birth: convert(life.birth, viewed),
+      death: death == null ? null : convert(death, viewed),
+    );
+  }
+
   /// [span] (d'ici), avec les jours et les heures du calendrier [viewed].
-  EventSpan _convert(EventSpan span, CalendarMath viewed) {
+  EventSpan convert(EventSpan span, CalendarMath viewed) {
     /// Les minutes de [viewed] depuis son an 1, à la minute [minute] du jour
     /// [day] d'ici. (Une heure dure pareil partout, mais peut être découpée
     /// en plus ou moins de minutes.)

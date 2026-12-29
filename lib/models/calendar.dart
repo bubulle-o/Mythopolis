@@ -6,7 +6,7 @@
 /// part : voir CalendarSettings.
 ///
 /// Comme les dictionnaires, les calendriers ne sont PAS rangés dans les
-/// dossiers : ils sont tous dans l'onglet « Calendriers » de l'accueil.
+/// dossiers : ils sont tous dans l'onglet « Chronologie » de l'accueil.
 /// En base : table `calendars`.
 class Calendar {
   /// ID au format « calendar_00001 ».

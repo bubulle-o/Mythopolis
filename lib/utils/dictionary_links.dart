@@ -18,7 +18,7 @@ class DictionaryLinks {
   static const String wordPrefix = 'word_';
 
   /// Vrai si [id] est l'ID d'un mot du dictionnaire.
-  static bool isWordId(String id) => RegExp(r'^word_\d+$').hasMatch(id);
+  static bool isWordId(String id) => RegExp(r'^word_(tuto_)?\d+$').hasMatch(id);
 
   /// Vrai si l'opération Quill [op] est un repère ✦ seul (son texte est
   /// exactement le repère). Sert à retirer le repère quand le lien de son

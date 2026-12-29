@@ -45,7 +45,7 @@ class DatabaseHelper {
 
   /// Version actuelle du schéma. À augmenter de 1 à chaque changement
   /// de structure, en ajoutant l'étape correspondante dans _migrate.
-  static const int _schemaVersion = 47;
+  static const int _schemaVersion = 60;
 
   Future<Database> _initDatabase() async {
     // La base est dans le dossier de l'appli (voir AppStorage)
@@ -1101,6 +1101,252 @@ class DatabaseHelper {
           FOREIGN KEY (shownCalendar) REFERENCES calendars(id) ON DELETE CASCADE
         )
       ''');
+    }
+
+    // ── v47 → v48 : seulement des évènements répétés ──
+    // Rien à changer dans les tables :
+    // - un calendrier ne montre plus d'évènement unique, mais les anciens
+    //   (repeatUnit NULL) restent en base, en attendant les chronologies ;
+    // - calendarEventItems : nouvelle sorte, kind = 'participantText' : le
+    //   nom d'un participant, simplement écrit.
+
+    // ── v48 → v49 : « depuis toujours » et naissances ──
+    if (from < 49) {
+      // repeatAlways : 1 = chaque année, même avant la date de début
+      // isBirth : 1 = une naissance (start = end = date de naissance)
+      //   death… : la date de mort (NULL = aucune)
+      //   birthTarget : la fiche, note ou rubrique de la personne (NULL =
+      //   aucune)
+      // Les évènements déjà là gardent leur date de début (0 partout).
+      for (final String column in [
+        'repeatAlways INTEGER NOT NULL DEFAULT 0', 'isBirth INTEGER NOT NULL DEFAULT 0',
+        'deathYear INTEGER', 'deathMonth INTEGER', 'deathDay INTEGER',
+        'birthTarget TEXT',
+      ]) {
+        await db.execute('ALTER TABLE calendarEvents ADD COLUMN $column');
+      }
+    }
+
+    // ── v49 → v50 : frises ──
+    if (from < 50) {
+      // timelines : les frises
+      //   color : NULL = couleur par défaut du thème
+      //   parentCalendar : NULL = sans calendrier. Calendrier supprimé :
+      //   la frise reste, sans calendrier (ON DELETE SET NULL).
+      await db.execute('''
+        CREATE TABLE timelines(
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color INTEGER,
+          parentCalendar TEXT,
+          FOREIGN KEY (parentCalendar) REFERENCES calendars(id) ON DELETE SET NULL
+        )
+      ''');
+    }
+
+    // ── v50 → v51 : scènes ──
+    if (from < 51) {
+      // scenes : les scènes, rangées dans un dossier (supprimées avec lui)
+      //   color : NULL = couleur par défaut du thème
+      await db.execute('''
+        CREATE TABLE scenes(
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          parentFolder TEXT NOT NULL,
+          color INTEGER,
+          lastModified INTEGER NOT NULL,
+          FOREIGN KEY (parentFolder) REFERENCES folders(id) ON DELETE CASCADE
+        )
+      ''');
+      // sceneTimelines : quelle scène est sur quelle frise. La ligne part
+      // avec la scène ou avec la frise ; l'autre reste.
+      await db.execute('''
+        CREATE TABLE sceneTimelines(
+          sceneId TEXT NOT NULL,
+          timelineId TEXT NOT NULL,
+          PRIMARY KEY (sceneId, timelineId),
+          FOREIGN KEY (sceneId) REFERENCES scenes(id) ON DELETE CASCADE,
+          FOREIGN KEY (timelineId) REFERENCES timelines(id) ON DELETE CASCADE
+        )
+      ''');
+      // Index (voir v18) : retrouver vite le contenu d'un dossier ou d'une
+      // frise
+      await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_scenes_parentFolder ON scenes(parentFolder)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_sceneTimelines_timelineId '
+          'ON sceneTimelines(timelineId)');
+    }
+
+    // ── v51 → v52 : contenu des scènes ──
+    if (from < 52) {
+      // summary : résumé court ; content : son propre texte (Delta JSON) ;
+      // bannerPath, bannerOriginalPath : comme pour les notes ;
+      // noteId : la note liée (alors content et les bannières sont NULL).
+      //   (SET NULL : sécurité seulement. Quand une note est supprimée, son
+      //   texte est d'abord copié : voir SceneService.keepNotes.)
+      for (final String column in [
+        'summary TEXT',
+        'content TEXT',
+        'bannerPath TEXT',
+        'bannerOriginalPath TEXT',
+        'noteId TEXT REFERENCES notes(id) ON DELETE SET NULL',
+      ]) {
+        await db.execute('ALTER TABLE scenes ADD COLUMN $column');
+      }
+    }
+
+    // ── v52 → v53 : encadré et apparence des scènes ──
+    if (from < 53) {
+      // status : nom d'un SceneStatus ; place : le lieu, écrit ;
+      // placeTarget : l'ID de l'objet qu'il ouvre (vidé par LinkCleaner si
+      // l'objet est supprimé) ;
+      // timelineImagePath, timelineColor : son apparence sur la frise
+      for (final String column in [
+        "status TEXT NOT NULL DEFAULT 'unknown'",
+        'place TEXT',
+        'placeTarget TEXT',
+        'timelineImagePath TEXT',
+        'timelineColor INTEGER',
+      ]) {
+        await db.execute('ALTER TABLE scenes ADD COLUMN $column');
+      }
+    }
+
+    // ── v53 → v54 : temps et positions des scènes ──
+    if (from < 54) {
+      // Le temps d'une scène (voir SceneTime). Tout est NULL au départ.
+      //   timeCalendar : le calendrier de la date (il ne peut pas être
+      //   supprimé tant qu'une date l'utilise)
+      //   start… : la date, ou le début de la période (mois, jour et heure
+      //   facultatifs) ; end… : la fin de la période
+      //   durationCount, durationUnit : une durée seule (« 3 », « day »)
+      for (final String column in [
+        'timeCalendar TEXT REFERENCES calendars(id)',
+        for (final String side in ['start', 'end'])
+          for (final String part in ['Year', 'Month', 'Day', 'Hour', 'Minute'])
+            '$side$part INTEGER',
+        'durationCount INTEGER',
+        'durationUnit TEXT',
+      ]) {
+        await db.execute('ALTER TABLE scenes ADD COLUMN $column');
+      }
+      // scenePositions : sur une frise, la scène sceneId se passe avant
+      // (before), pendant (during) ou en parallèle (parallel) de la scène
+      // otherId. « Après » est rangé dans l'autre sens. La ligne part avec
+      // l'une des scènes ou avec la frise.
+      await db.execute('''
+        CREATE TABLE scenePositions(
+          timelineId TEXT NOT NULL,
+          sceneId TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          otherId TEXT NOT NULL,
+          PRIMARY KEY (timelineId, sceneId, otherId),
+          FOREIGN KEY (timelineId) REFERENCES timelines(id) ON DELETE CASCADE,
+          FOREIGN KEY (sceneId) REFERENCES scenes(id) ON DELETE CASCADE,
+          FOREIGN KEY (otherId) REFERENCES scenes(id) ON DELETE CASCADE
+        )
+      ''');
+    }
+
+    // ── v54 → v55 : participants des scènes ──
+    if (from < 55) {
+      // sceneParticipants : une ligne = un participant d'une scène (elle
+      // part avec la scène). Seul le nom est obligatoire.
+      //   effect : texte mis en forme (Delta JSON)
+      //   typedAge : l'âge écrit à la main
+      //   birthId : sa naissance dans un calendrier, pour calculer son âge
+      //   (naissance supprimée : le participant reste, sans elle)
+      await db.execute('''
+        CREATE TABLE sceneParticipants(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sceneId TEXT NOT NULL,
+          name TEXT NOT NULL,
+          imagePath TEXT,
+          role TEXT,
+          effect TEXT,
+          typedAge TEXT,
+          birthId TEXT,
+          FOREIGN KEY (sceneId) REFERENCES scenes(id) ON DELETE CASCADE,
+          FOREIGN KEY (birthId) REFERENCES calendarEvents(id) ON DELETE SET NULL
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_sceneParticipants_sceneId '
+          'ON sceneParticipants(sceneId)');
+      // sceneParticipantLinks : ses liens vers des objets de l'appli
+      // (retirés par LinkCleaner si l'objet est supprimé)
+      await db.execute('''
+        CREATE TABLE sceneParticipantLinks(
+          participantId INTEGER NOT NULL,
+          position INTEGER NOT NULL,
+          objectId TEXT NOT NULL,
+          PRIMARY KEY (participantId, objectId),
+          FOREIGN KEY (participantId) REFERENCES sceneParticipants(id) ON DELETE CASCADE
+        )
+      ''');
+    }
+
+    // ── v55 → v56 : lignes personnalisées de l'encadré des scènes ──
+    if (from < 56) {
+      // sceneFields : une ligne ajoutée à l'encadré d'une scène (elle part
+      // avec la scène).
+      //   type : comme rubricFields ; value : ce qui est rempli
+      //   unit (nombre), gaugeMax (jauge), calendarId (date) : le réglage
+      //   de son type
+      //   slot : combien de lignes de base sont au-dessus (0 à 5) ;
+      //   position : son ordre
+      await db.execute('''
+        CREATE TABLE sceneFields(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sceneId TEXT NOT NULL,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL,
+          value TEXT,
+          unit TEXT,
+          gaugeMax INTEGER NOT NULL,
+          calendarId TEXT,
+          slot INTEGER NOT NULL,
+          position INTEGER NOT NULL,
+          FOREIGN KEY (sceneId) REFERENCES scenes(id) ON DELETE CASCADE,
+          FOREIGN KEY (calendarId) REFERENCES calendars(id) ON DELETE SET NULL
+        )
+      ''');
+      await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_sceneFields_sceneId ON sceneFields(sceneId)');
+    }
+
+    // ── v56 → v57 : les frises vues ensemble, depuis leur calendrier ──
+    if (from < 57) {
+      // isTop : au-dessus de la flèche commune (1) ou en dessous (0) ; NULL =
+      //   pas encore choisi (voir TimelineService.getTimelinesWithSides)
+      // isShown : cochée dans la légende
+      await db.execute('ALTER TABLE timelines ADD COLUMN isTop INTEGER');
+      await db.execute('ALTER TABLE timelines ADD COLUMN isShown INTEGER NOT NULL DEFAULT 1');
+    }
+
+    // ── v57 → v58 : une scène n'a plus qu'une couleur ──
+    if (from < 58) {
+      // Celle choisie pour la frise devient aussi celle de l'icône. La
+      // colonne timelineColor reste, vide : elle ne sert plus.
+      await db.execute('UPDATE scenes SET color = timelineColor, timelineColor = NULL '
+          'WHERE timelineColor IS NOT NULL');
+    }
+
+    // ── v58 → v59 : naissance d'un participant, simple date ──
+    if (from < 59) {
+      // birthCalendar, birthYear, birthMonth (id du mois), birthDay : le jour
+      // cliqué dans le calendrier. Vides si c'est une naissance notée dans
+      // un calendrier (birthId).
+      await db.execute('ALTER TABLE sceneParticipants ADD COLUMN birthCalendar TEXT '
+          'REFERENCES calendars(id) ON DELETE SET NULL');
+      for (final String column in ['birthYear', 'birthMonth', 'birthDay']) {
+        await db.execute('ALTER TABLE sceneParticipants ADD COLUMN $column INTEGER');
+      }
+    }
+
+    // ── v59 → v60 : l'icône d'une scène ──
+    if (from < 60) {
+      // Le nom d'un dessin de pin, comme calendarEvents.icon (NULL = aucune)
+      await db.execute('ALTER TABLE scenes ADD COLUMN icon TEXT');
     }
   }
 

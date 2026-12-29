@@ -4,11 +4,13 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:mythopolis/services/chronology_import.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/export_service.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/folder_service.dart';
 import 'package:mythopolis/services/rating_service.dart';
+import 'package:mythopolis/services/scene_time_rules.dart';
 import 'package:mythopolis/services/user_graphism.dart';
 import 'package:mythopolis/utils/dictionary_links.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
@@ -61,8 +63,11 @@ typedef _TemplateShape = ({
 ///    présente n'est pas copiée deux fois, voir FileStore).
 /// 5. **Rangement** : l'objet de départ va dans le dossier [destination].
 ///    À l'accueil (null) : un dossier ou une template y va directement ;
-///    une note, une fiche ou une carte va dans le dossier « Import » de
-///    l'accueil (créé s'il n'existe pas). Une template (de fiche ou de
+///    une note, une fiche, une carte ou une scène va dans le dossier
+///    « Import » de l'accueil (créé s'il n'existe pas). Une frise ou un
+///    calendrier va dans l'onglet « Chronologie » ; les scènes d'une frise,
+///    dans [destination], ou dans le dossier choisi si l'on est à l'accueil.
+///    Calendrier déjà là : voir ChronologyImport. Une template (de fiche ou de
 ///    rubrique) va toujours dans la liste des templates ; un dictionnaire,
 ///    dans l'onglet « Dictionnaires » de l'accueil. Dictionnaires venus
 ///    avec d'autres objets : fusionnés avec un dictionnaire d'ici de même
@@ -85,6 +90,7 @@ class ImportService {
     'rubricCategories': ('rubricCategory_', 5),
     'rubricGrids': ('rubricGrid_', 5),
     'rubricFields': ('rubricField_', 5),
+    'rubricChoices': ('rubricChoice_', 5),
     'rubrics': ('rubric_', 5),
     'rubricRows': ('rubricRow_', 5),
     'maps': ('map_', 5),
@@ -97,27 +103,40 @@ class ImportService {
     'zoneChoices': ('zoneChoice_', 8),
     'dictionaries': ('dictionary_', 5),
     'dictionaryWords': ('word_', 5),
+    'calendars': ('calendar_', 5),
+    'calendarEvents': ('event_', 5),
+    'timelines': ('timeline_', 5),
+    'scenes': ('scene_', 5),
   };
 
   /// Ordre d'ajout dans la base : un objet après celui dont il dépend
   /// (les clés étrangères sont vérifiées).
   static const List<String> _insertOrder = [
     'dictionaries', 'dictionaryWords',
+    'calendars', 'calendarWeekdays', 'calendarWeekNames', 'calendarMonths', 'calendarEras',
+    'calendarSeasons', 'calendarLinks', 'calendarEvents', 'calendarEventItems',
     'templates', 'rubricTemplates', 'rubricTabs', 'rubricCategories', 'rubricGrids', 'rubricFields',
+    'rubricChoices',
     'folders', 'notes', 'sheets', 'rubrics', 'maps',
     'pages', 'textZones', 'photoZones', 'ratingZones', 'choiceZones', 'zoneChoices',
     'pins', 'rubricRows', 'rubricValues',
+    'timelines', 'scenes', 'sceneTimelines', 'scenePositions',
+    'sceneParticipants', 'sceneParticipantLinks', 'sceneFields',
   ];
 
   /// Tables dont les objets sont rangés dans un dossier (parentFolder) et
   /// ont une date de dernière modification.
-  static const Set<String> _inFolder = {'folders', 'notes', 'sheets', 'rubrics', 'maps'};
+  static const Set<String> _inFolder = {
+    'folders', 'notes', 'sheets', 'rubrics', 'maps', 'scenes',
+  };
 
   // ── État d'un import (remis à zéro à chaque fichier) ──
   late Map<String, Uint8List> _entries;      // fichiers du ZIP
   final Map<String, String> _newIds = {};    // ancien id → nouvel id
+  final Map<Object?, int> _newParticipants = {}; // pareil, participants des scènes (numéros)
   final Map<String, String?> _newFiles = {}; // chemin dans le ZIP → chemin sur le disque
   final Map<ObjectKind, Map<String, String>> _newDesigns = {}; // ancien nom → nouveau
+  Map<Object?, Object?> _fieldTypes = {}; // champ de rubrique (ancien id) → son type
 
   // ── Ajouts à annuler si l'import échoue (voir importFile) ──
   final List<File> _addedDesignFiles = []; // images des designs et formes perso copiées
@@ -126,17 +145,19 @@ class ImportService {
 
 
   /// Importe le fichier .mytho [bytes] dans le dossier [destination]
-  /// (null = accueil). Retourne le nom final de l'objet importé.
+  /// (null = accueil). Retourne le nom final de l'objet importé, ou null si
+  /// l'utilisateur a annulé à l'une des [questions].
   ///
   /// Si l'import échoue, les designs et jauges perso déjà copiés depuis le
   /// fichier sont retirés : rien ne reste de l'import raté. (Les images
   /// partagées copiées, elles, partent au ménage du démarrage.)
-  Future<String> importFile(Uint8List bytes, String? destination) async {
+  Future<String?> importFile(
+      Uint8List bytes, String? destination, ImportQuestions questions) async {
     _addedDesignFiles.clear();
     _addedRatingIds.clear();
     _objectsAdded = false;
     try {
-      return await _runImport(bytes, destination);
+      return await _runImport(bytes, destination, questions);
     } catch (_) {
       // Objets déjà ajoutés : l'import a réussi, on ne retire rien
       if (!_objectsAdded) await _undoGraphism();
@@ -163,8 +184,10 @@ class ImportService {
   }
 
   /// L'import lui-même (voir importFile).
-  Future<String> _runImport(Uint8List bytes, String? destination) async {
+  Future<String?> _runImport(
+      Uint8List bytes, String? destination, ImportQuestions questions) async {
     _newIds.clear();
+    _newParticipants.clear();
     _newFiles.clear();
     _newDesigns.clear();
 
@@ -205,28 +228,55 @@ class ImportService {
     // « Général » avec toutes ses catégories (comme la mise à jour de la base)
     _addMissingTabs(tables);
 
-    // Champs Date : les calendriers ne sont pas (encore) dans les fichiers
-    // exportés. Le champ arrive sans calendrier, et ses dates sont retirées
+    // Ancien fichier : le calendrier des champs Date des rubriques n'y est
+    // pas. Le champ arrive sans calendrier, et ses dates sont retirées
     // (elles seraient fausses dans un autre calendrier)
-    final Set<Object?> dateFields = {
-      for (final row in tables['rubricFields'] ?? const <Map<String, Object?>>[])
-        if (row['type'] == 'date') row['id'],
+    final Set<Object?> fileCalendars = {
+      for (final row in tables['calendars'] ?? const <Map<String, Object?>>[]) row['id'],
     };
+    final Set<Object?> lostDates = {};
+    _fieldTypes = {};
     for (final row in tables['rubricFields'] ?? const <Map<String, Object?>>[]) {
+      _fieldTypes[row['id']] = row['type'];
+      if (row['type'] != 'date' || fileCalendars.contains(row['calendarId'])) continue;
       row['calendarId'] = null;
+      lostDates.add(row['id']);
     }
-    tables['rubricValues']?.removeWhere((row) => dateFields.contains(row['fieldId']));
+    tables['rubricValues']?.removeWhere((row) => lostDates.contains(row['fieldId']));
+
+    // ── Calendriers déjà là, et noms des frises (les questions sont posées
+    //    avant d'écrire quoi que ce soit : annuler ne laisse rien) ──
+    final ChronologyImport chronology = ChronologyImport(db, tables, _newIds);
+    if (!await chronology.matchCalendars(questions)) return null;
+    await chronology.prepareTimelines();
 
     // ── Où va l'objet de départ ──
     String? parent = destination;
-    // (Un dictionnaire n'est jamais dans un dossier : onglet de l'accueil)
-    if (parent == null &&
-        rootTable != 'folders' &&
-        rootTable != 'templates' &&
-        rootTable != 'rubricTemplates' &&
-        rootTable != 'dictionaries') {
-      // Note, fiche ou carte à l'accueil : dans le dossier « Import »
+    if (parent == null && rootTable == 'timelines' && (tables['scenes'] ?? []).isNotEmpty) {
+      // Frise à l'accueil : on demande où ranger ses scènes (s'il n'y a
+      // aucun dossier, elles vont dans « Import »)
+      final folders = await db.query('folders', columns: ['id'], limit: 1);
+      parent = folders.isEmpty
+          ? await _homeImportFolder(db)
+          : await questions.folder(root['name'] as String);
+      if (parent == null) return null; // annulé
+    } else if (parent == null && _inFolder.contains(rootTable) && rootTable != 'folders') {
+      // Note, fiche, carte ou scène à l'accueil : dans le dossier « Import »
       parent = await _homeImportFolder(db);
+    }
+    // Scènes d'une frise : elles se retrouvent toutes dans ce dossier, avec
+    // un nom libre
+    if (rootTable == 'timelines' && parent != null) {
+      final Set<String> taken = {
+        for (final row in await db.query('scenes',
+            columns: ['name'], where: 'parentFolder = ?', whereArgs: [parent]))
+          row['name'] as String,
+      };
+      for (final scene in tables['scenes'] ?? const <Map<String, Object?>>[]) {
+        final String name = ChronologyImport.freeName(scene['name'] as String, taken);
+        scene['name'] = name;
+        taken.add(name);
+      }
     }
 
     // ── 0. Templates de rubrique venues AVEC des rubriques : réutilisées
@@ -260,6 +310,12 @@ class ImportService {
             format.value.$1 + (next++).toString().padLeft(format.value.$2, '0');
       }
     }
+    // Participants des scènes : leur id est un simple numéro
+    int participant = (await db.rawQuery('SELECT COALESCE(MAX(id), 0) AS last '
+        'FROM sceneParticipants')).first['last'] as int;
+    for (final row in tables['sceneParticipants'] ?? const <Map<String, Object?>>[]) {
+      _newParticipants[row['id']] = ++participant;
+    }
 
     // ── 2. Designs perso, jauges perso, formes perso (renommés si besoin) ──
     await _importDesigns(manifest);
@@ -267,10 +323,14 @@ class ImportService {
     final String fallbackRating = await _fallbackRating(db);
 
     // ── 3. Nom libre pour l'objet de départ ──
-    final Map<String, Object?> rootRow =
-        tables[rootTable]!.firstWhere((row) => row['id'] == rootId);
-    final String rootName =
-        await _freeName(db, rootTable, rootRow['name'] as String, parent);
+    // (Absent : un calendrier remplacé par celui d'ici, de même nom)
+    final Map<String, Object?>? rootRow =
+        tables[rootTable]!.where((row) => row['id'] == rootId).firstOrNull;
+    final String rootName = switch (rootTable) {
+      // Leur nom est déjà libre : voir ChronologyImport
+      'calendars' || 'timelines' => (rootRow ?? root)['name'] as String,
+      _ => await _freeName(db, rootTable, rootRow!['name'] as String, parent),
+    };
 
     // ── 4. Lignes transformées, puis ajoutées à la base ──
     final int now = DateTime.now().millisecondsSinceEpoch;
@@ -291,9 +351,14 @@ class ImportService {
       }
       ready[table] = rows;
     }
+    // Liens vers des objets absents du fichier (et images manquantes) : retirés
+    ready['rubricValues']!.removeWhere((row) => row['value'] == null);
+    ready['calendarEventItems']!.removeWhere((row) => row['value'] == null);
+    ready['sceneParticipantLinks']!.removeWhere((row) => row['objectId'] == null);
 
-    // Tout ou rien : en cas d'erreur, rien n'est ajouté à la base
-    await db.transaction((txn) async {
+    // Tout ou rien : en cas d'erreur (ou si des scènes se contredisent dans
+    // le temps, voir SceneTimeRules), rien n'est ajouté à la base
+    await SceneTimeRules.apply((txn) async {
       for (final String table in _insertOrder) {
         final Set<String> columns = await _columnsOf(txn, table);
         for (final Map<String, Object?> row in ready[table]!) {
@@ -329,14 +394,16 @@ class ImportService {
     required Map<String, String> newRatings,
     required String fallbackRating,
   }) async {
-    row['id'] = _newIds[row['id']];
+    final Object? oldId = row['id'];
+    row['id'] = _newIds[oldId];
 
     // Objet de départ : son nom libre, rangé à destination
     if (isRoot) {
       row['name'] = rootName;
       if (_inFolder.contains(table)) row['parentFolder'] = parent;
     } else if (_inFolder.contains(table)) {
-      row['parentFolder'] = _newIds[row['parentFolder']];
+      // (Scène venue avec sa frise : son dossier n'est pas dans le fichier)
+      row['parentFolder'] = _newIds[row['parentFolder']] ?? parent;
     }
     if (_inFolder.contains(table)) row['lastModified'] = now;
 
@@ -399,6 +466,12 @@ class ImportService {
         row['parentField'] = _newIds[row['parentField']];
         // Ancien style « selon la catégorie » (fichier d'avant) : ligne
         if (row['style'] == 'auto') row['style'] = 'line';
+        // Champ Photo : sa forme ; champ Date : son calendrier
+        row['shapePath'] = await _importShape(row['shapePath'] as String?);
+        row['calendarId'] = _newIds[row['calendarId']];
+      case 'rubricChoices':
+        row['parentField'] = _newIds[row['parentField']];
+        row['imagePath'] = await _importFile(row['imagePath'] as String?);
       case 'rubrics':
         // Template importée, ou template identique déjà présente ici
         row['templateId'] = _newIds[row['templateId']];
@@ -410,15 +483,88 @@ class ImportService {
         // (Pas de colonne « id » : la ligne « id » ajoutée plus haut est
         // retirée à l'ajout, car la table ne l'a pas)
         row['rubricId'] = _newIds[row['rubricId']];
+        final Object? type = _fieldTypes[row['fieldId']];
         row['fieldId'] = _newIds[row['fieldId']];
         // Case de tableau : sa ligne importée ('' = champ seul, gardé)
         final Object? rowId = row['rowId'];
         if (rowId is String && rowId.isNotEmpty) row['rowId'] = _newIds[rowId];
-        row['value'] = await _fixQuill(row['value'] as String?);
+        // La valeur, selon le type du champ
+        final String? value = row['value'] as String?;
+        row['value'] = switch (type) {
+          'photo' => await _importFile(value),
+          'choice' => _newIds[value], // l'id du choix
+          _ => await _fixQuill(value),
+        };
       case 'dictionaryWords':
         // Son dictionnaire : importé, ou dictionnaire d'ici de même nom
         row['parentDictionary'] = _newIds[row['parentDictionary']];
         row['definition'] = await _fixQuill(row['definition'] as String?);
+
+      // ── Calendriers (importés, ou d'ici : voir ChronologyImport) ──
+      case 'calendarWeekdays' || 'calendarWeekNames' || 'calendarEras':
+        row['parentCalendar'] = _newIds[row['parentCalendar']];
+      case 'calendarMonths':
+        row['parentCalendar'] = _newIds[row['parentCalendar']];
+        row['imagePath'] = await _importFile(row['imagePath'] as String?);
+      case 'calendarSeasons':
+        row['parentCalendar'] = _newIds[row['parentCalendar']];
+        row['wordId'] = _newIds[row['wordId']];
+      case 'calendarLinks':
+        row['calendarA'] = _newIds[row['calendarA']];
+        row['calendarB'] = _newIds[row['calendarB']];
+      case 'calendarEvents':
+        row['parentCalendar'] = _newIds[row['parentCalendar']];
+        row['description'] = await _fixQuill(row['description'] as String?);
+        row['placeTarget'] = _newIds[row['placeTarget']];
+        row['birthTarget'] = _newIds[row['birthTarget']];
+        // Son icône est un dessin de pin, peut-être renommé
+        row['icon'] = _newDesigns[ObjectKind.pin]?[row['icon']] ?? row['icon'];
+      case 'calendarEventItems':
+        row['parentEvent'] = _newIds[row['parentEvent']];
+        switch (row['kind']) {
+          case 'participant' || 'link':
+            row['value'] = _newIds[row['value']];
+          case 'image':
+            row['value'] = await _importFile(row['value'] as String?);
+        }
+
+      // ── Frises et scènes ──
+      case 'timelines':
+        row['parentCalendar'] = _newIds[row['parentCalendar']];
+      case 'scenes':
+        row['noteId'] = _newIds[row['noteId']];
+        row['timeCalendar'] = _newIds[row['timeCalendar']];
+        row['placeTarget'] = _newIds[row['placeTarget']];
+        row['content'] = await _fixQuill(row['content'] as String?);
+        // Fichier d'avant : la couleur sur la frise était à part
+        row['color'] = row.remove('timelineColor') ?? row['color'];
+        // Son icône est un dessin de pin, peut-être renommé
+        row['icon'] = _newDesigns[ObjectKind.pin]?[row['icon']] ?? row['icon'];
+        for (final String column in ['bannerPath', 'bannerOriginalPath', 'timelineImagePath']) {
+          row[column] = await _importFile(row[column] as String?);
+        }
+      case 'sceneTimelines':
+        row['sceneId'] = _newIds[row['sceneId']];
+        row['timelineId'] = _newIds[row['timelineId']];
+      case 'scenePositions':
+        row['timelineId'] = _newIds[row['timelineId']];
+        row['sceneId'] = _newIds[row['sceneId']];
+        row['otherId'] = _newIds[row['otherId']];
+      case 'sceneParticipants':
+        row['id'] = _newParticipants[oldId];
+        row['sceneId'] = _newIds[row['sceneId']];
+        row['imagePath'] = await _importFile(row['imagePath'] as String?);
+        row['effect'] = await _fixQuill(row['effect'] as String?);
+        row['birthId'] = _newIds[row['birthId']];
+        row['birthCalendar'] = _newIds[row['birthCalendar']];
+      case 'sceneParticipantLinks':
+        row['participantId'] = _newParticipants[row['participantId']];
+        row['objectId'] = _newIds[row['objectId']];
+      case 'sceneFields':
+        // (Son id reste null : la base donne le numéro suivant)
+        row['sceneId'] = _newIds[row['sceneId']];
+        row['calendarId'] = _newIds[row['calendarId']];
+        if (row['type'] == 'photo') row['value'] = await _importFile(row['value'] as String?);
     }
     return row;
   }
@@ -482,9 +628,10 @@ class ImportService {
   /// - si une template ICI a le même nom ET la même structure (mêmes
   ///   catégories dans le même ordre, mêmes grilles : nombre de cases et
   ///   largeurs, mêmes champs : libellé, type, unité, ordre, grille et
-  ///   case), c'est elle que les rubriques importées utiliseront : la
-  ///   template du fichier n'est pas ajoutée (ses lignes sont retirées de
-  ///   [tables], ses ids pointent vers ceux d'ici dans _newIds) ;
+  ///   case ; mêmes choix et mêmes calendriers), c'est elle que les
+  ///   rubriques importées utiliseront : la template du fichier n'est pas
+  ///   ajoutée (ses lignes sont retirées de [tables], ses ids pointent vers
+  ///   ceux d'ici dans _newIds) ;
   /// - sinon la template du fichier est ajoutée, avec un nom libre
   ///   (« nom 2 », « nom 3 »… si le nom est déjà pris).
   Future<void> _matchRubricTemplates(
@@ -523,19 +670,25 @@ class ImportService {
           'SELECT id FROM rubricTemplates WHERE name = ?', [name]);
       _TemplateShape? match;
       String? localId;
+      Map<String, String> choices = {}; // choix du fichier → choix d'ici
       for (final row in localTemplates) {
         final _TemplateShape localShape = await _localShape(db, row['id'] as String);
-        if (_sameShape(fileShape, localShape)) {
-          match = localShape;
-          localId = row['id'] as String;
-          break;
-        }
+        if (!_sameShape(fileShape, localShape)) continue;
+        final Map<String, String>? sameChoices =
+            await _matchChoices(db, tables, fileShape, localShape);
+        if (sameChoices == null) continue;
+        match = localShape;
+        localId = row['id'] as String;
+        choices = sameChoices;
+        break;
       }
 
       if (match != null && localId != null) {
         // Réutilisée : les ids du fichier pointent vers ceux d'ici
         _newIds[fileId] = localId;
         reused.add(fileId);
+        _newIds.addAll(choices);
+        reused.addAll(choices.keys);
         for (int t = 0; t < fileShape.tabs.length; t++) {
           _newIds[fileShape.tabs[t].id] = match.tabs[t].id;
           reused.add(fileShape.tabs[t].id);
@@ -568,9 +721,61 @@ class ImportService {
     // Les lignes réutilisées ne sont pas ajoutées (ni nouvel id, ni ligne)
     for (final String table in [
       'rubricTemplates', 'rubricTabs', 'rubricCategories', 'rubricGrids', 'rubricFields',
+      'rubricChoices',
     ]) {
       tables[table]?.removeWhere((row) => reused.contains(row['id']));
     }
+  }
+
+  /// Deux templates de même structure ([file] : du fichier, [local] :
+  /// d'ici) ont-elles aussi les mêmes choix dans leurs menus déroulants, et
+  /// les mêmes calendriers pour leurs dates ? Retourne « choix du fichier →
+  /// choix d'ici », ou null si quelque chose est différent.
+  Future<Map<String, String>?> _matchChoices(
+    Database db,
+    Map<String, List<Map<String, Object?>>> tables,
+    _TemplateShape file,
+    _TemplateShape local,
+  ) async {
+    /// Ce qui fait qu'un choix est le même : son texte et son image. (Le nom
+    /// du fichier d'une image est son empreinte : même nom = même image.)
+    String keyOf(Map<String, Object?> choice) {
+      final String? image = choice['imagePath'] as String?;
+      return '${choice['label'] ?? ''}\u0000${image == null ? '' : p.basename(image)}';
+    }
+
+    final Map<String, String> result = {};
+    // Même structure : les champs se correspondent un par un
+    for (int c = 0; c < file.categories.length; c++) {
+      for (int f = 0; f < file.categories[c].fields.length; f++) {
+        final String fileField = file.categories[c].fields[f].id;
+        final String localField = local.categories[c].fields[f].id;
+
+        if (_fieldTypes[fileField] == 'date') {
+          final Object? calendar =
+              tables['rubricFields']!.firstWhere((row) => row['id'] == fileField)['calendarId'];
+          final rows =
+              await db.query('rubricFields', where: 'id = ?', whereArgs: [localField]);
+          // (Calendrier ajouté par cet import : pas encore dans _newIds, donc
+          // différent de celui d'ici)
+          if (calendar != null && _newIds[calendar] != rows.first['calendarId']) return null;
+        }
+
+        // (Ancien fichier : les choix n'y sont pas, rien à comparer)
+        if (_fieldTypes[fileField] == 'choice' && tables.containsKey('rubricChoices')) {
+          final fileChoices = _sortByZOrder(
+              tables['rubricChoices']!.where((row) => row['parentField'] == fileField));
+          final localChoices = _sortByZOrder(await db
+              .query('rubricChoices', where: 'parentField = ?', whereArgs: [localField]));
+          if (fileChoices.length != localChoices.length) return null;
+          for (int i = 0; i < fileChoices.length; i++) {
+            if (keyOf(fileChoices[i]) != keyOf(localChoices[i])) return null;
+            result[fileChoices[i]['id'] as String] = localChoices[i]['id'] as String;
+          }
+        }
+      }
+    }
+    return result;
   }
 
   /// Fichier exporté avant les onglets : ses templates de rubrique n'ont
@@ -756,7 +961,7 @@ class ImportService {
 
   /// Un id d'objet vers lequel un lien interne peut pointer (word_… : un
   /// mot du dictionnaire).
-  static final RegExp _internalId = RegExp(r'^(folder|note|sheet|map|rubric|word)_\d+$');
+  static final RegExp _internalId = RegExp(r'^(folder|note|sheet|map|rubric|scene|word)_(tuto_)?\d+$');
 
   /// Texte Quill (Delta JSON) d'une note, d'une zone de texte ou d'un pin :
   /// - liens internes (`https://<id>`) : nouvel id si l'objet est importé,
@@ -1019,12 +1224,7 @@ class ImportService {
         await db.rawQuery('SELECT name FROM $table WHERE parentFolder IS NULL'),
       _ => await db.rawQuery('SELECT name FROM $table WHERE parentFolder = ?', [parent]),
     };
-    final Set<String> taken = {for (final row in rows) (row['name'] as String).toLowerCase()};
-    String free = name;
-    for (int n = 2; taken.contains(free.toLowerCase()); n++) {
-      free = '$name $n';
-    }
-    return free;
+    return ChronologyImport.freeName(name, [for (final row in rows) row['name'] as String]);
   }
 
   /// Le dossier « Import » de l'accueil (créé s'il n'existe pas).

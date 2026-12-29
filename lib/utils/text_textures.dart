@@ -17,9 +17,22 @@ import 'package:mythopolis/utils/icon_textures.dart';
 /// renvoie un style qui peint avec l'image au lieu d'une couleur unie :
 /// - couleur du texte → `foreground` (les lettres) ;
 /// - couleur de fond → `background` (le surlignage).
+///
+/// Elle enlève aussi le soulignement du texte en indice : c'est le cas du
+/// repère ✦ des mots du dictionnaire (voir DictionaryLinks), que Quill
+/// soulignerait comme tous les liens. Quill ne nous donne pas le texte
+/// lui-même, seulement sa mise en forme : la règle vaut donc pour TOUT
+/// texte en indice.
+///
 /// Sinon on ne change rien (style vide).
 TextStyle textTextureStyle(Attribute attribute) {
-  // Seules les couleurs nous intéressent
+  // Indice (repère ✦) : pas de trait dessous
+  if (attribute.key == Attribute.subscript.key &&
+      attribute.value == Attribute.subscript.value) {
+    return const TextStyle(decoration: TextDecoration.none);
+  }
+
+  // Sinon, seules les couleurs nous intéressent
   final bool isText = attribute.key == Attribute.color.key;
   final bool isBackground = attribute.key == Attribute.background.key;
   if (!isText && !isBackground) return const TextStyle();

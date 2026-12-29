@@ -4,15 +4,17 @@ import 'package:mythopolis/models/folder.dart';
 import 'package:mythopolis/models/map_model.dart';
 import 'package:mythopolis/models/note.dart';
 import 'package:mythopolis/models/rubric.dart';
+import 'package:mythopolis/models/scene.dart';
 import 'package:mythopolis/models/sheet.dart';
 import 'package:mythopolis/models/tag.dart';
+import 'package:mythopolis/models/timeline.dart';
 import 'package:mythopolis/utils/enum.dart';
 
 /// Trie le contenu d'un dossier (dossiers, notes, fiches, cartes,
 /// mélangés ou non) selon le réglage [mode]. Retourne une NOUVELLE liste.
 ///
-/// - category     : dossiers, puis notes, fiches, rubriques, cartes ; chaque groupe
-///                  de A à Z ;
+/// - category     : dossiers, puis notes, rubriques, fiches, cartes, scènes ;
+///                  chaque groupe de A à Z ;
 /// - alphabetical : tout mélangé, de A à Z ;
 /// - lastModified : tout mélangé, le plus récent en premier.
 List<T> sortItems<T extends Object>(List<T> items, SortMode mode) {
@@ -32,19 +34,21 @@ List<T> sortItems<T extends Object>(List<T> items, SortMode mode) {
   return sorted;
 }
 
-/// Ordre des catégories : dossiers, notes, fiches, rubriques, cartes,
-/// puis (recherche de l'accueil) dictionnaires, mots du dictionnaire et
-/// calendriers.
+/// Ordre des catégories : dossiers, notes, rubriques, fiches, cartes,
+/// scènes, puis (recherche de l'accueil) dictionnaires, mots du
+/// dictionnaire, calendriers et frises.
 int _categoryRank(Object item) => switch (item) {
       Folder() => 0,
       Note() => 1,
-      Sheet() => 2,
-      Rubric() => 3,
+      Rubric() => 2,
+      Sheet() => 3,
       MapModel() => 4,
-      Dictionary() => 5,
-      DictionaryWord() => 6,
-      Calendar() => 7,
-      _ => 8,
+      Scene() => 5,
+      Dictionary() => 6,
+      DictionaryWord() => 7,
+      Calendar() => 8,
+      Timeline() => 9,
+      _ => 10,
     };
 
 String _nameOf(Object item) => switch (item) {
@@ -53,9 +57,11 @@ String _nameOf(Object item) => switch (item) {
       final Sheet s => s.name,
       final Rubric r => r.name,
       final MapModel m => m.name,
+      final Scene s => s.name,
       final Dictionary d => d.name,
       final DictionaryWord w => w.name,
       final Calendar c => c.name,
+      final Timeline t => t.name,
       _ => '',
     };
 
@@ -65,6 +71,7 @@ int _dateOf(Object item) => switch (item) {
       final Sheet s => s.lastModified,
       final Rubric r => r.lastModified,
       final MapModel m => m.lastModified,
+      final Scene s => s.lastModified,
       _ => 0,
     };
 
@@ -100,9 +107,11 @@ String idOf(Object item) => switch (item) {
       final Sheet s => s.id,
       final Rubric r => r.id,
       final MapModel m => m.id,
+      final Scene s => s.id,
       final Dictionary d => d.id,
       final DictionaryWord w => w.id,
       final Calendar c => c.id,
+      final Timeline t => t.id,
       _ => '',
     };
 

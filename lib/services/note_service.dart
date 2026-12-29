@@ -11,12 +11,14 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
+import 'package:mythopolis/services/scene_service.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/services/name_check.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:path/path.dart' as p;
 
 
@@ -66,7 +68,7 @@ class NoteService {
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
     String? lastId =
-        (await db.rawQuery('select MAX(id) from notes')).first['MAX(id)'] as String?;
+        (await db.rawQuery('select MAX(id) from notes $notTutorial')).first['MAX(id)'] as String?;
     int nextId = lastId == null ? 1 : int.parse(lastId.substring(5)) + 1;
     return "note_${nextId.toString().padLeft(5, '0')}";
   }
@@ -161,10 +163,12 @@ class NoteService {
   }
 
   /// Supprime une note, puis libère ses images (effacées seulement si
-  /// aucune autre note ne les utilise).
+  /// aucune autre note ne les utilise). Les scènes liées à cette note
+  /// gardent une copie de son texte et de sa bannière.
   Future<void> deleteNote(String id) async {
     final db = await DatabaseHelper().database;
     final Note note = await loadNote(id);
+    await SceneService().keepNotes([id]);
     await db.delete('notes', where: 'id = ?', whereArgs: [id]);
     // Liens vers cette note → texte (voir LinkCleaner)
     await LinkCleaner.removeDeadLinks();
@@ -235,26 +239,33 @@ class NoteService {
   Future<void> setBanner(String id, String sourcePath, CropArea crop) async {
     final db = await DatabaseHelper().database;
     final Note note = await loadNote(id);
+    final banner = await saveBannerFiles(sourcePath, crop);
+
+    await db.update(
+      'notes',
+      {'bannerPath': banner.cropped, 'bannerOriginalPath': banner.original},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+
+    // Anciennes images : effacées si plus rien ne les utilise
+    await FileStore.releaseIfUnused(note.bannerPath);
+    await FileStore.releaseIfUnused(note.bannerOriginalPath);
+  }
+
+  /// Enregistre les deux fichiers d'une nouvelle bannière et retourne leurs
+  /// chemins. Sert aussi aux scènes (SceneService).
+  Future<({String original, String cropped})> saveBannerFiles(
+      String sourcePath, CropArea crop) async {
     final Uint8List bytes = await File(sourcePath).readAsBytes();
 
     // 1. Image d'origine, gardée avec son format (extension) d'origine
     String extension = p.extension(sourcePath).replaceFirst('.', '').toLowerCase();
     if (extension.isEmpty) extension = 'jpg';
-    final String originalPath = await FileStore.save(bytes, FileStore.bannersFolder, extension);
+    final String original = await FileStore.save(bytes, FileStore.bannersFolder, extension);
 
     // 2. Version recadrée
-    final String bannerPath = await _saveCroppedBanner(bytes, crop);
-
-    await db.update(
-      'notes',
-      {'bannerPath': bannerPath, 'bannerOriginalPath': originalPath},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-
-    // 3. Anciennes images : effacées si plus rien ne les utilise
-    await FileStore.releaseIfUnused(note.bannerPath);
-    await FileStore.releaseIfUnused(note.bannerOriginalPath);
+    return (original: original, cropped: await saveCroppedBanner(bytes, crop));
   }
 
   /// Recadre la bannière à partir de son image d'origine (inchangée), avec
@@ -266,7 +277,7 @@ class NoteService {
     if (source == null) return;
 
     final Uint8List bytes = await File(source).readAsBytes();
-    final String bannerPath = await _saveCroppedBanner(bytes, crop);
+    final String bannerPath = await saveCroppedBanner(bytes, crop);
 
     await db.update(
       'notes',
@@ -284,7 +295,7 @@ class NoteService {
   /// Recadre [bytes] selon [crop], réduit en 2400 × 300 et enregistre dans
   /// le dossier des bannières. Le calcul se fait dans un isolate (en
   /// parallèle) pour ne pas figer l'écran.
-  Future<String> _saveCroppedBanner(Uint8List bytes, CropArea crop) async {
+  Future<String> saveCroppedBanner(Uint8List bytes, CropArea crop) async {
     final EncodedImage? encoded = await Isolate.run(
       () => processImage(bytes, crop, kNoteBannerFileWidth, kNoteBannerFileHeight),
     );

@@ -101,18 +101,18 @@ par `limit.png`. Code : `lib/screens/widgets/menu_frame.dart`.
 | `onglet.png` | Le ruban, **blanc** (colorié par le code) |
 | `onglet_bordure.png` | Les coutures, **blanches** (coloriées par le code), posées juste sur le ruban |
 | `tout_onglet.png` | Icône « Tout » (dossiers) |
-| `onglet_dark_note.png` | Icône « Notes » (garde ses couleurs) |
-| `onglet_sheet.png` | Icône « Fiches » (fiches **et** rubriques) |
-| `onglet_map.png` | Icône « Cartes » |
+| `onglet_note.png` | Icône « Notes » (coloriée en violet, comme les autres), à 75 % |
+| `onglet_sheet.png` | Icône « Rubriques & Fiches » |
+| `onglet_map.png` | Icône « Cartes & Scènes » |
+| `onglet_chronologie.png` | Icône « Chronologie » (accueil) : un sablier, à 80 %, puis 10 % plus étroit et 12 % plus haut |
 | `onglet_template.png` | Icône « Templates » (accueil) |
 
 Images dans `lib/graphism/onglet/`, communes aux deux thèmes.
 « Dossiers » : l'icône dossier par défaut (`folder_default.png`).
 « Dictionnaires » : icône Flutter `auto_stories`, **provisoire**.
-« Calendriers » : icône Flutter `calendar_month`.
 
-Onglets d'un dossier : Tout, Dossiers, Notes, Fiches, Cartes. Accueil :
-Dossiers, Dictionnaires, Calendriers, Templates.
+Onglets d'un dossier : Tout, Dossiers, Notes, Rubriques & Fiches, Cartes & Scènes. Accueil :
+Dossiers, Dictionnaires, Chronologie, Templates.
 
 Règles :
 - ruban et coutures : **1201 × 233**, recadrés au même endroit (ils se
@@ -124,10 +124,11 @@ Règles :
   `#AD55B4`, `#B77AC4`, `#C19FD5`, `#CBC5E5` (4 onglets : 1re, 2e, 4e, 5e) ;
 - coutures : couleur de l'onglet juste au-dessus ; premier : `#811683`.
 
-Tri par catégorie : dans « Fiches », titres « Fiches » et « Rubriques »
+Tri par catégorie : dans « Rubriques & Fiches », titres « Rubriques » puis « Fiches »
 (gras, 18 px, comme l'onglet Templates).
 
-Affichés à 44 px de haut. Code : `FramedDesign` dans
+Affichés à 44 px de haut ; 60 px (ruban étiré, icône non déformée) si le
+nom est sur 2 lignes (« Rubriques / & Fiches », « Cartes / & Scènes »). Code : `FramedDesign` dans
 `lib/screens/widgets/framed_page.dart`, icônes dans `tab_icon.dart`.
 (Les anciens `onglet_*.png` de `dark_theme/` et `light_theme/` ne servent
 plus.)
@@ -178,6 +179,10 @@ Règles :
   retraits | lien web, lien interne, dictionnaire.
 - Icônes : lien web = maillon, lien interne = trombone, dictionnaire =
   livre ouvert.
+- Liens et mots du dictionnaire dans les textes : soulignés, `#EDE7F6` en
+  thème sombre (`AppColors.darkLink`) ; le repère ✦ n'est pas souligné.
+  Sur les pages des fiches et templates (blanches) : `#625B71`
+  (`AppColors.pageLink`).
 - Trait jaune du haut à y ≈ 36 (notes : la bande descend jusque-là).
 - Petit bouton : image 205 × 127, partie visible x 4 → 142, y 27 → 116.
 - Grand bouton : image 298 × 104, partie visible x 13 → 285, y 11 → 100.
@@ -345,8 +350,9 @@ défaut = la 1re couleur par défaut du thème. Pas de designs.
 - `template_rubric.png` : le **timbre**, rogné au plus près (448 × 499 px),
   affiché à 90 % de la hauteur de sa case. Colorié (une seule couleur,
   blanc par défaut), le rond gris devient plus foncé.
-- Au centre du rond gris : rien, ou une **icône globale en noir**, choisie
-  dans « Design… » (clic droit).
+- Au centre du rond gris : rien, ou une **icône globale en noir ou en
+  blanc** selon la couleur du timbre (même règle que le texte des
+  étiquettes), choisie dans « Design… » (clic droit).
 - Une nouvelle rubrique reçoit l'icône de sa template dans son sceau
   (modifiable ensuite, rubrique par rubrique).
 
@@ -356,11 +362,17 @@ défaut = la 1re couleur par défaut du thème. Pas de designs.
   **blanche** sur fond transparent, **rognée au plus près** du dessin (pas
   forcément carrée). Tout PNG ajouté dans ce dossier est proposé partout.
 - Où et comment :
-  - **templates de rubrique** : dans le rond du timbre, en **noir** ;
-  - **rubriques** : dans le rond du sceau par défaut, de la couleur (ou
-    texture) du sceau **en plus foncé** (60 % de sa lumière) ;
+  - **templates de rubrique** : dans le rond du timbre, en **noir**
+    (timbre clair) ou en **blanc** (timbre foncé) ;
+  - **rubriques** : dans le rond du sceau par défaut, **exactement de la
+    teinte du cercle** (la couleur ou texture du sceau × le gris
+    `#B0B0B0` du cercle ; à changer dans `_sealIconShade` si le gris de
+    l'image change). Traits **épaissis** de 0,25 px par le code, sinon ils
+    ne se voient pas dans la grille (11 px) : une forme simple, aux traits
+    épais, y est plus lisible ;
   - **pins** : l'icône seule, coloriable, **centrée** sur le point.
-- Taille dans un rond : 1,35 × le rayon intérieur du rond.
+- Taille dans un rond (plus long côté) : 1,35 × son rayon intérieur sur le
+  timbre, 1,48 × sur le sceau.
 - La place des deux ronds est mesurée dans le code (`_sealDisc` et
   `_stampDisc`, `lib/screens/widgets/object_icons.dart`) : à refaire si
   `rubric_sceau_default.png` ou `template_rubric.png` change.
@@ -400,13 +412,116 @@ défaut = la 1re couleur par défaut du thème. Pas de designs.
 - Saisons : seulement dans le résumé du mois (?) : rond de couleur + nom,
   souligné s'il est relié à une entrée de dictionnaire. Couleurs de
   départ : `#66BB6A`, `#FFCA28`, `#EF6C00`, `#64B5F6`.
-- Évènements : bande de leur couleur (coins ronds, 20 px de haut), nom en
+- Évènements (naissances comprises) : bande de leur couleur (coins ronds, 20 px de haut), nom en
   blanc ou noir selon la couleur. Plusieurs jours : une seule bande par
   semaine, sous les traits de la grille, bouts ronds seulement au vrai
   début et à la vraie fin. Couleur de départ : `#5C8DD6`. Un seul
   jour et une icône choisie : l'icône seule (22 px, dessins des pins,
-  section 11), dans la couleur de l'évènement. Carte d'un jour : une
+  section 11), dans la couleur de l'évènement. Plusieurs jours et une icône : l'icône
+  (18 px) devant le nom, en marbre clair sur une couleur foncée, en
+  marbre sombre sur une couleur claire. Carte d'un jour : une
   pastille aux bouts ronds par évènement.
+- Jour trop plein : ronds de 22 px de la couleur de l'évènement, première
+  lettre du nom (13 px, gras, noir ou blanc), à la suite des icônes, au-dessus
+  des bandes. Rond blanc de 22 px, nombre en noir : ceux qui manquent.
+- Vue année : sous le numéro (case de 36 px de haut), un point de 8 px par
+  évènement, de sa couleur, bord blanc discret (35 %). S'il manque de la
+  place, le dernier est un rond blanc de 12 px, nombre en noir.
+- Bouton « Frises » (en haut à droite) : un rectangle de 76 × 40 px, coins de
+  8 px, icône de 60 px de large.
+- Scènes : dessinées comme les évènements, avec leur icône et leur couleur
+  (ou texture), blanches par défaut. Dans le résumé du mois (?), les frises
+  à cocher ont leur rond de couleur (16 px) à droite.
+
+### Frises
+
+- Icône : `icon_objets/frise.png` (rond et flèche, blancs, 480 × 177,
+  rognée au ras du dessin), 90 % de la largeur de la case, une seule couleur
+  (ou texture), choisie au clic droit sur la frise. La même image dans les
+  menus et les boutons, de la couleur de leur texte.
+- Frise ouverte : fond `scroll_background.jpg`, comme les notes. Tout est
+  dessiné par le code (`lib/screens/widgets/timeline_drawing.dart`) :
+  - grande flèche vers la droite : 64 px de haut, contour gris de 3 px, blanc
+    à 7 % à l'intérieur ; bords en pointillés là où un long moment sans scène
+    est raccourci ;
+  - scène ponctuelle, à l'extérieur : point sur le bord de la flèche, petit
+    arc, tige, petit rond, puis anneau (68 px, trait de 8 px), de la couleur
+    (ou texture) de la frise ; dedans, l'image de la scène, sinon du marbre
+    noir (`dark_theme/back.jpg`), avec l'icône choisie pour la scène en
+    blanc (32 px, dessins des pins), ou rien si elle n'en a pas ;
+  - scène qui dure, à l'intérieur : deux points sur le même bord, reliés par
+    un crochet, l'anneau sur le trait ; nom puis dates (13 px) au-dessus du
+    trait, résumé en dessous (260 px au plus). 158 px de haut par ligne : la
+    flèche s'épaissit s'il en faut plusieurs, et sa pointe s'allonge. Son
+    début ou sa fin au même instant qu'une autre scène : points alignés
+    (sur le même bord, un seul rond) ;
+  - à droite de l'anneau (200 px au plus), de haut en bas : nom (15 px, gras) sur
+    la couleur de la scène, sinon celle de la frise, date (13 px) sur la
+    couleur de la frise, résumé (12 px, 2 lignes au plus). Texte des étiquettes en noir ou
+    en blanc, comme les étiquettes ;
+  - scènes trop serrées : un seul anneau, « +3 » en blanc (18 px, gras) sur
+    le marbre noir, sans texte à côté ; un clic ouvre leur liste ;
+  - molette seule, ou boutons + et − en bas à droite (icônes Flutter) :
+    écarte les scènes et change les graduations, pas la taille des anneaux
+    ni des textes ;
+  - Ctrl + molette : agrandit tout, comme une image (50 à 400 %) ; un
+    troisième bouton revient à 100 %. À 100 %, un dessin trop haut est
+    réduit en entier pour tenir à l'écran ;
+  - graduations (temps réel seulement) : traits de 6 px sur les deux bords,
+    fins et gris clair, plus épais et blancs quand la date est écrite (10 px,
+    juste au-dessus du bord du bas) ; jamais sur un rond ni sur un texte.
+    L'année sans « an » (« 312 », « 5 av. J.-C. » ou le nom choisi dans le
+    calendrier), aussi après les mois et les jours (« Mars 312 », « 10 Mars
+    312 »). Premier jour de l'année : « 1er Janvier 312 », ou l'année seule
+    si une année fait moins de 120 px ;
+  - sous la frise, bande sombre « À placer » : les scènes sans date ni
+    position.
+- Frises d'un calendrier, ensemble : la même flèche ; chaque scène a la
+  couleur de sa frise (sur plusieurs frises : anneau partagé en parts
+  égales). Au-dessus, bande sombre de légende : case, rond de couleur
+  (16 px), nom, flèche haut / bas (icônes Flutter) : elle montre de quel côté
+  est la frise.
+
+### Scènes
+
+- Icône : la pellicule `icon_objets/scene.png`, d'une seule couleur (ou
+  texture). Dans son carré, l'image personnelle de la scène, s'il y en a
+  une. Cette couleur et cette image sont aussi celles de la frise (image en
+  rond). Elles se choisissent au clic droit ou en édition. L'image est
+  enregistrée en carré, en JPEG de qualité 95 (PNG si elle a de la
+  transparence), 1024 px au plus, jamais agrandie ; au recadrage, un rond touche les bords du
+  carré, et les coins sont un peu plus foncés (35 %).
+- Scène ouverte (lecture et édition) : fond `scroll_background.jpg`, comme
+  les notes. En haut, la bande (titre orné) avec les onglets « Scène » et
+  « Frise », dorés comme ceux des rubriques.
+- Onglet « Frise » : le dessin d'une frise. En haut, bande sombre : rond de
+  couleur (16 px) et nom de chaque frise, en doré pour celle qu'on voit.
+  L'anneau de la scène ouverte est entouré de 4 px de doré (`gold.jpg`), et
+  le rond intérieur de son point sur la flèche (deux si elle dure) est doré
+  aussi, son cercle gardant la couleur de la frise ; en marbre
+  clair (`light_theme/back.jpg`) si l'anneau est déjà tout doré. Dans
+  « À placer », elle est entourée de doré.
+- Bannière : la même que celle des notes (8:1, toute la largeur). Résumé
+  en italique (18 px), puis un trait doré, puis le texte.
+- Encadré à droite (300 px de large) : le cadre des menus (marbre noir
+  `back.jpg`, bord doré `gold.jpg`), noms des lignes en or. En édition,
+  un deuxième cadre pareil au-dessus, « Apparence » : trois ronds de 48 px
+  (image, icône et couleur, pour les dossiers, les frises et les
+  calendriers). Page de moins de 700 px : les cadres
+  passent au-dessus du texte.
+- Lignes de l'encadré : Temps, Statut, Position, Lieu, Participants. En
+  lecture, ce qui s'ouvre au clic est souligné. En édition, icônes
+  Flutter : crayon (temps, participant), « + » (position, participant),
+  croix (enlever).
+- Lignes personnalisées : pareilles aux lignes de base. Photo : 120 px de
+  haut en lecture, 60 px en édition. Jauge en lecture : « 7/10 », et
+  dessous la barre des rubriques, en 14 px de haut. En édition, trois
+  petites icônes Flutter au bout (18 px) : crayon, croix, poignée ≡
+  (déplacer).
+- Fenêtres d'un participant : le cadre des menus, noms des lignes en or.
+  Image à gauche (140 px de haut en lecture, 120 px de large en édition).
+  L'âge calculé est en gris dans son champ. Icône Flutter : gâteau
+  (naissance).
 
 ### Textures (icônes et texte)
 
@@ -428,8 +543,8 @@ rubrique : timbre blanc vide. Importer : icône Flutter
 blanche (provisoire).
 Disposition : accueil (la même dans tous les onglets) = 2 lignes de 3
 (Importer, Dossier, Dictionnaire / Calendrier, Template de fiche,
-Template de rubrique) ; dossiers = Importer, Dossier, puis Note,
-Fiche, Carte.
+Template de rubrique) ; dossiers = Importer, Dossier, Note, puis Fiche,
+Rubrique, Carte, Scène.
 Cadre : accueil = l'image `add_menu_home.png` (420 px de large au plus,
 proportions de l'image, contenu centré dans le cadre doré et rétréci si
 l'écran est petit) ; dossiers = le cadre des menus (`back.jpg` + bord

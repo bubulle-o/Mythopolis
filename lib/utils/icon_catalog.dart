@@ -12,10 +12,13 @@ import 'package:mythopolis/services/user_graphism.dart';
 /// (dictionary : encrier + plume, un seul design, la plume coloriable ;
 /// map : icône Flutter (boussole), une seule couleur, pas de design ;
 /// calendar : icône Flutter (calendrier), comme les cartes ;
+/// timeline : les frises, une image (frise.png), une seule couleur ;
+/// scene : les scènes, pareil (scene.png) ;
 /// rubric : rouleau + ruban + sceau, voir IconCatalog ;
 /// rubricTemplate : timbre colorié + une icône globale noire au centre.)
 enum ObjectKind {
   folder, note, sheet, sheetTemplate, map, rubric, rubricTemplate, pin, dictionary, calendar,
+  timeline, scene,
 }
 
 /// Une couche d'icône : le chemin de son image, et si on peut changer sa
@@ -397,12 +400,14 @@ class IconCatalog {
   //////////////////////////////////////////////////////
 
   /// Le type a-t-il plusieurs designs possibles ? (Pas les templates, les
-  /// dictionnaires, les cartes ni les calendriers.)
+  /// dictionnaires, les cartes, les calendriers, les frises ni les scènes.)
   static bool hasDesigns(ObjectKind kind) =>
       kind != ObjectKind.sheetTemplate &&
       kind != ObjectKind.dictionary &&
       kind != ObjectKind.map &&
-      kind != ObjectKind.calendar;
+      kind != ObjectKind.calendar &&
+      kind != ObjectKind.timeline &&
+      kind != ObjectKind.scene;
 
   /// Noms des designs d'un type : « default » d'abord, puis les autres par
   /// ordre alphabétique, puis les icônes globales. (Vide pour les

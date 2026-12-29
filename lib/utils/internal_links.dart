@@ -5,6 +5,8 @@ import 'package:mythopolis/screens/note_read_screen.dart';
 import 'package:mythopolis/screens/sheet_screen.dart';
 import 'package:mythopolis/screens/rubric_screen.dart';
 import 'package:mythopolis/services/rubric_service.dart';
+import 'package:mythopolis/screens/scene_screen.dart';
+import 'package:mythopolis/services/scene_service.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/word_popup.dart';
 import 'package:mythopolis/utils/dictionary_links.dart';
@@ -21,7 +23,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 /// ID d'un objet de l'appli : « folder_00001 », « note_00012 »,
 /// « word_00003 » (mot du dictionnaire)…
-final RegExp _internalId = RegExp(r'^(folder|note|sheet|map|rubric|word)_\d+$');
+final RegExp _internalId = RegExp(r'^(folder|note|sheet|map|rubric|scene|word)_(tuto_)?\d+$');
 
 /// Ouvre un lien cliqué, depuis une note (lecture), une zone de texte de
 /// fiche ou la bulle d'un pin de carte. Deux sortes de liens :
@@ -30,6 +32,7 @@ final RegExp _internalId = RegExp(r'^(folder|note|sheet|map|rubric|word)_\d+$');
 ///   de QuillToolbar) ; le début de l'ID donne le type :
 ///   folder_… → dossier, note_… → note (lecture), sheet_… → fiche
 ///   (lecture), rubric_… → rubrique (lecture), map_… → carte (lecture),
+///   scene_… → scène,
 ///   word_… → petite fenêtre avec la définition du mot du dictionnaire.
 ///   Si la cible a été supprimée, un message s'affiche.
 /// - LIEN WEB : toute autre adresse (bouton « Lien web » de la barre
@@ -90,6 +93,8 @@ Future<Widget> _screenFor(String id) async {
     return SheetScreen(sheet: await SheetService().loadSheet(id));
   } else if (id.startsWith('rubric_')) {
     return RubricScreen(rubric: await RubricService().loadRubric(id));
+  } else if (id.startsWith('scene_')) {
+    return SceneScreen(scene: await SceneService().loadScene(id));
   } else {
     return MapScreen(map: await MapService().loadMap(id));
   }

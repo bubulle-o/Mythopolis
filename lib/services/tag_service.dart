@@ -1,5 +1,6 @@
 import 'package:mythopolis/models/tag.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Service des étiquettes :
@@ -83,7 +84,7 @@ class TagService {
   /// Génère un ID unique incrémental au format « tag_00001 ».
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    final String? lastId = (await db.rawQuery('SELECT MAX(id) FROM tags'))
+    final String? lastId = (await db.rawQuery('SELECT MAX(id) FROM tags $notTutorial'))
         .first['MAX(id)'] as String?;
     final int nextId =
         lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;

@@ -44,7 +44,7 @@ enum ManagedGraphism {
   note('Notes'),
   sheet('Fiches'),
   rubric('Rubriques'),
-  pin('Pins'),
+  pin('Épingles'),
   rating('Jauges'),
   photoZone('Zones photo');
 

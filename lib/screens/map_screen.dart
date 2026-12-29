@@ -267,7 +267,7 @@ class _MapScreenState extends State<MapScreen> {
           if (_isEditing) ...[
             IconButton(
               icon: const Icon(Icons.add_location_alt),
-              tooltip: 'Ajouter un pin',
+              tooltip: 'Ajouter une épingle',
               isSelected: _addingPin,
               onPressed: () => setState(() => _addingPin = !_addingPin),
             ),
@@ -439,7 +439,7 @@ class _MapScreenState extends State<MapScreen> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('Cliquez sur la carte pour poser le pin'),
+                const Text('Cliquez sur la carte pour poser l\'épingle'),
                 TextButton(
                   onPressed: () => setState(() => _addingPin = false),
                   child: const Text('Annuler'),
@@ -504,7 +504,7 @@ class _MapScreenState extends State<MapScreen> {
   /// son nom et son texte. Annuler = pas de pin.
   Future<void> _addPinAt(double x, double y) async {
     setState(() => _addingPin = false);
-    final PinText? text = await PinTextDialog.show(context, title: 'Nouveau pin');
+    final PinText? text = await PinTextDialog.show(context, title: 'Nouvelle épingle');
     if (text == null) return;
     try {
       final MapPin pin = await _service.createPin(
@@ -594,7 +594,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _editPinText(MapPin pin) async {
     final PinText? text = await PinTextDialog.show(
       context,
-      title: 'Modifier le pin',
+      title: 'Modifier l\'épingle',
       initialName: pin.name,
       initialContent: pin.content,
     );
@@ -623,7 +623,7 @@ class _MapScreenState extends State<MapScreen> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => FramedDialog(
-        title: Text('Supprimer le pin « ${pin.name} » ?'),
+        title: Text('Supprimer l\'épingle « ${pin.name} » ?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),

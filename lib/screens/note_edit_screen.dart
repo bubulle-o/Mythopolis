@@ -2,19 +2,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/ornate_title.dart';
 import 'package:mythopolis/screens/widgets/image_not_found.dart';
-import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/screens/widgets/banner_menu.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:mythopolis/utils/text_textures.dart';
 import 'package:mythopolis/utils/quill_clipboard.dart';
-import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/models/note.dart';
 import 'package:mythopolis/providers/note_provider.dart';
 import 'package:mythopolis/screens/note_read_screen.dart';
-import 'package:mythopolis/screens/widgets/background_crop_dialog.dart';
 import 'package:mythopolis/providers/settings_provider.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
 import 'package:mythopolis/screens/widgets/note_image_embed.dart';
 import 'package:mythopolis/screens/widgets/quill_toolbar_editor.dart';
+import 'package:mythopolis/screens/widgets/save_before_leaving.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/note_service.dart';
 import 'package:mythopolis/utils/enum.dart';
@@ -22,7 +21,6 @@ import 'package:provider/provider.dart';
 import 'dart:async'; // Timer, StreamSubscription (sauvegarde automatique)
 import 'dart:ui' show AppExitResponse; // réponse à la fermeture de l'appli
 import 'dart:convert';
-import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -60,11 +58,15 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   static const Duration _autosaveDelay = Duration(seconds: 1);
   // true : il y a des modifications pas encore enregistrées
   bool _hasUnsavedChanges = false;
+  // L'enregistrement en cours (null = aucun) : on attend sa fin, pour
+  // savoir s'il a réussi avant de quitter
+  Future<bool>? _saving;
 
   // Fermeture de la FENÊTRE de l'appli (croix en haut à droite) pendant
   // l'écriture : PopScope n'est pas prévenu (ce n'est pas un « retour »).
   // Cet écouteur l'est : il enregistre la note, PUIS laisse l'appli se
-  // fermer (sans rien demander). Sinon la dernière seconde de frappe
+  // fermer (il ne demande quoi faire que si l'enregistrement échoue, voir
+  // saveBeforeLeaving). Sinon la dernière seconde de frappe
   // (avant la sauvegarde automatique) serait perdue.
   late final AppLifecycleListener _exitListener;
 
@@ -103,10 +105,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
     // Fermeture de l'appli : enregistrer d'abord (voir _exitListener)
     _exitListener = AppLifecycleListener(
-      onExitRequested: () async {
-        await _saveNote();
-        return AppExitResponse.exit; // puis l'appli se ferme
-      },
+      onExitRequested: () async => await saveBeforeLeaving(context, _saveNote)
+          ? AppExitResponse.exit // puis l'appli se ferme
+          : AppExitResponse.cancel, // « Rester » : elle reste ouverte
     );
   }
 
@@ -139,8 +140,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       // l'éditeur, il n'est pas en dessous).
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        await _saveNote();
-        if (context.mounted) Navigator.pop(context);
+        final bool canLeave = await saveBeforeLeaving(context, _saveNote);
+        if (canLeave && context.mounted) Navigator.pop(context);
       },
       // Une note est TOUJOURS en thème sombre (fond foncé, texte clair),
       // quel que soit le thème choisi dans les paramètres, comme en
@@ -274,31 +275,20 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     );
   }
 
-  /// Menu du bouton « bannière » de la barre d'outils, ouvert juste sous
-  /// le bouton ([buttonContext] = le bouton cliqué).
-  Future<void> _showBannerMenu(BuildContext buttonContext) async {
-    final RenderBox button = buttonContext.findRenderObject() as RenderBox;
-    final RenderBox screen = Overlay.of(context).context.findRenderObject() as RenderBox;
-    // Rectangle du bouton dans l'écran
-    final Rect buttonRect = Rect.fromPoints(
-      button.localToGlobal(Offset.zero, ancestor: screen),
-      button.localToGlobal(button.size.bottomRight(Offset.zero), ancestor: screen),
-    );
-
-    // Petit menu dans le cadre des menus (bord doré, fond sombre)
-    final String? choice = await showFramedMenu<String>(
+  /// Menu du bouton « bannière » de la barre d'outils ([buttonContext] = le
+  /// bouton cliqué) : voir showBannerMenu, commun avec les scènes.
+  Future<void> _showBannerMenu(BuildContext buttonContext) {
+    // Provider lu AVANT les attentes (l'écran peut être fermé pendant)
+    final NoteProvider provider = context.read<NoteProvider>();
+    final String id = _currentNote.id;
+    return showBannerMenu(
       context,
-      anchor: buttonRect,
-      items: const [
-        (value: 'add', icon: Icons.add_photo_alternate_outlined, label: 'Ajouter un bandeau'),
-        (value: 'remove', icon: Icons.delete_outline, label: 'Supprimer'),
-        (value: 'crop', icon: Icons.crop, label: 'Recadrer'),
-      ],
+      buttonContext: buttonContext,
+      source: NoteService.bannerSourceOf(_currentNote),
+      onAdd: (path, crop) => _applyBannerChange(() => provider.setBanner(id, path, crop)),
+      onRemove: () => _applyBannerChange(() => provider.removeBanner(id)),
+      onRecrop: (crop) => _applyBannerChange(() => provider.recropBanner(id, crop)),
     );
-    if (!mounted) return;
-    if (choice == 'add') _pickBanner();
-    if (choice == 'remove') _removeBanner();
-    if (choice == 'crop') _recropBanner();
   }
 
 
@@ -391,48 +381,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   //                 Bannière                      //
   ///////////////////////////////////////////////////
 
-  /// « Ajouter un bandeau » : choix de l'image, recadrage aux proportions
-  /// de la bannière (8:1), puis enregistrement (origine + version recadrée).
-  Future<void> _pickBanner() async {
-    // Provider lu AVANT les attentes (l'écran peut être fermé pendant)
-    final noteProvider = context.read<NoteProvider>();
-    final XFile? image = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (image == null || !mounted) return;
-
-    final CropArea? crop = await _showBannerCrop(image.path);
-    if (crop == null) return;
-    await _applyBannerChange(() => noteProvider.setBanner(_currentNote.id, image.path, crop));
-  }
-
-  /// « Recadrer » : rouvre l'outil sur l'image d'ORIGINE de la bannière.
-  Future<void> _recropBanner() async {
-    final noteProvider = context.read<NoteProvider>();
-    final String? source = NoteService.bannerSourceOf(_currentNote);
-    if (source == null) return; // pas de bannière
-
-    final CropArea? crop = await _showBannerCrop(source);
-    if (crop == null) return;
-    await _applyBannerChange(() => noteProvider.recropBanner(_currentNote.id, crop));
-  }
-
-  /// « Supprimer » : retire la bannière.
-  Future<void> _removeBanner() async {
-    final noteProvider = context.read<NoteProvider>();
-    await _applyBannerChange(() => noteProvider.removeBanner(_currentNote.id));
-  }
-
-  /// Outil de recadrage (le même que pour les fonds), cadre en 8:1.
-  /// Retourne null si annulé.
-  Future<CropArea?> _showBannerCrop(String imagePath) {
-    return BackgroundCropDialog.show(
-      context,
-      imagePath: imagePath,
-      targetWidth: kNoteBannerFileWidth,
-      targetHeight: kNoteBannerFileHeight,
-      title: 'Recadrer la bannière',
-    );
-  }
-
   /// Lance [change] (modification de la bannière), puis recharge la note
   /// pour l'afficher. En cas d'erreur, un message s'affiche en bas.
   Future<void> _applyBannerChange(Future<void> Function() change) async {
@@ -458,21 +406,40 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   /// Ne fait rien s'il n'y a rien de nouveau à enregistrer.
   /// En cas d'erreur, un message s'affiche en bas et les modifications
   /// restent « à enregistrer » (nouvel essai à la prochaine occasion).
-  Future<void> _saveNote() async {
+  /// Retourne true si tout est enregistré, false en cas d'erreur.
+  Future<bool> _saveNote() async {
     _autosaveTimer?.cancel(); // inutile d'attendre le minuteur : on y va
-    if (!_hasUnsavedChanges) return;
+    // Un enregistrement est déjà en cours : on attend de savoir s'il réussit
+    while (_saving != null) {
+      await _saving;
+    }
+    if (!_hasUnsavedChanges) return true;
+
+    final Future<bool> current = _writeNote();
+    _saving = current;
+    try {
+      return await current;
+    } finally {
+      _saving = null;
+    }
+  }
+
+  /// L'écriture elle-même (voir _saveNote).
+  Future<bool> _writeNote() async {
     _hasUnsavedChanges = false;
     // Texte pris MAINTENANT (une frappe pendant l'écriture relancera le
     // minuteur et sera enregistrée à la sauvegarde suivante)
     final String content = jsonEncode(_quillController.document.toDelta().toJson());
     try {
       await NoteService().saveContent(_currentNote.id, content);
+      return true;
     } catch (e) {
       _hasUnsavedChanges = true;
-      if (!mounted) return;
+      if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text("La note n'a pas pu être enregistrée : $e")),
       );
+      return false;
     }
   }
 
@@ -483,7 +450,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
   /// Navigation vers l'écran de lecture
   Future<void> _goToReadScreen(BuildContext context) async {
-    await _saveNote();
+    if (!await saveBeforeLeaving(context, _saveNote)) return; // « Rester »
     Note freshNote = await NoteService().loadNote(_currentNote.id);
     if (!context.mounted) return;
     Navigator.pushReplacement(

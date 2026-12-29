@@ -7,6 +7,7 @@ import 'package:mythopolis/services/choice_zone_service.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 import 'dart:io';
 
@@ -86,7 +87,7 @@ class PageService {
   /// Génère un ID unique incrémental au format "page_00001".
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM pages'))
+    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM pages $notTutorial'))
         .first['MAX(id)'] as String?;
     int nextId =
         lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;
@@ -312,7 +313,7 @@ class PageService {
 
   /// Numéro à utiliser pour le prochain ID de [table] (1 si vide).
   Future<int> _nextZoneNumber(Transaction txn, String table, String prefix) async {
-    final String? lastId = (await txn.rawQuery('SELECT MAX(id) FROM $table'))
+    final String? lastId = (await txn.rawQuery('SELECT MAX(id) FROM $table $notTutorial'))
         .first['MAX(id)'] as String?;
     return lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
   }

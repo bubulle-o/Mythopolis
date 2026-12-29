@@ -23,7 +23,8 @@ typedef EncodedImage = ({Uint8List bytes, String extension});
 ///
 /// Format choisi automatiquement :
 /// - PNG si l'image contient de la transparence (sinon on la perdrait) ;
-/// - JPEG qualité 90 sinon : 5 à 10× plus léger, sans différence visible.
+/// - JPEG sinon, de qualité [jpegQuality] (sur 100) : 5 à 10× plus léger,
+///   sans différence visible.
 /// Retourne null si l'image est illisible.
 EncodedImage? processImage(
   Uint8List bytes,
@@ -31,6 +32,7 @@ EncodedImage? processImage(
   int targetWidth,
   int targetHeight, {
   Uint8List? shapeMask,
+  int jpegQuality = 90,
 }) {
   final img.Image? decoded = img.decodeImage(bytes);
   if (decoded == null) return null;
@@ -58,7 +60,7 @@ EncodedImage? processImage(
   if (_hasTransparency(resized)) {
     return (bytes: img.encodePng(resized), extension: 'png');
   }
-  return (bytes: img.encodeJpg(resized, quality: 90), extension: 'jpg');
+  return (bytes: img.encodeJpg(resized, quality: jpegQuality), extension: 'jpg');
 }
 
 /// Image réduite, avec sa taille finale en pixels.

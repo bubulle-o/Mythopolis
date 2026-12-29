@@ -1,6 +1,7 @@
 import 'package:mythopolis/models/text_zone.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/utils/placeholder.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service responsable des opérations CRUD sur les zones de texte.
 /// Une zone appartient à une page (de template ou de fiche) et porte
@@ -65,7 +66,7 @@ class TextZoneService {
   /// Génère un ID unique incrémental au format "textZone_00000001".
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM textZones'))
+    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM textZones $notTutorial'))
         .first['MAX(id)'] as String?;
     int nextId =
         lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;

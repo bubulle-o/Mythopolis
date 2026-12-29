@@ -4,6 +4,7 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/name_check.dart';
 import 'package:mythopolis/services/page_service.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service responsable des opérations CRUD sur les templates de FICHE.
 /// Les templates ne sont pas rangés dans des dossiers : ils forment
@@ -102,7 +103,7 @@ class SheetTemplateService {
   /// Génère un ID unique incrémental au format "template_00001".
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM templates'))
+    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM templates $notTutorial'))
         .first['MAX(id)'] as String?;
     int nextId =
         lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;

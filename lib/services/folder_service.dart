@@ -5,8 +5,11 @@ import 'package:mythopolis/services/link_cleaner.dart';
 import 'package:mythopolis/services/name_check.dart';
 import 'package:mythopolis/services/note_service.dart';
 import 'package:mythopolis/services/page_service.dart';
+import 'package:mythopolis/services/scene_service.dart';
+import 'package:mythopolis/services/scene_time_service.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import '../models/folder.dart';
 import '../models/icon_style.dart';
 
@@ -47,7 +50,7 @@ class FolderService {
   /// Génère un ID unique incrémental au format "folder_00001".
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    String? lastId = (await db.rawQuery('select MAX(id) from folders')).first['MAX(id)'] as String?;
+    String? lastId = (await db.rawQuery('select MAX(id) from folders $notTutorial')).first['MAX(id)'] as String?;
     int nextId = lastId == null ? 1 : int.parse(lastId.substring(7)) + 1;
     return "folder_${nextId.toString().padLeft(5, '0')}";
   }
@@ -133,12 +136,18 @@ class FolderService {
         SELECT f.id FROM folders f JOIN tree t ON f.parentFolder = t.id
       )''';
 
-    // Notes du dossier : leurs bannières et les images de leur texte
+    // Notes et scènes du dossier : leurs bannières et les images de leur
+    // texte
     final notes = await db.rawQuery(
-      '$tree SELECT bannerPath, bannerOriginalPath, content FROM notes '
+      '$tree SELECT id, bannerPath, bannerOriginalPath, content FROM notes '
+      'WHERE parentFolder IN (SELECT id FROM tree) '
+      'UNION ALL SELECT id, bannerPath, bannerOriginalPath, content FROM scenes '
       'WHERE parentFolder IN (SELECT id FROM tree)',
       [id],
     );
+    // Une scène rangée AILLEURS et liée à l'une de ces notes en garde une
+    // copie
+    await SceneService().keepNotes([for (final row in notes) row['id'] as String]);
     final List<String> noteFiles = [
       for (final row in notes)
         ...NoteService.filesOf(
@@ -157,13 +166,31 @@ class FolderService {
       '$tree SELECT imagePath FROM maps WHERE parentFolder IN (SELECT id FROM tree)',
       [id],
     );
+    // Images des scènes sur leurs frises
+    final sceneImages = await db.rawQuery(
+      '$tree SELECT timelineImagePath AS path FROM scenes '
+      'WHERE timelineImagePath IS NOT NULL AND parentFolder IN (SELECT id FROM tree)',
+      [id],
+    );
     final List<String> files = [
+      ...sceneImages.map((row) => row['path'] as String),
       ...await PageService()
           .filesOfPages(sheetPages.map((row) => row['id'] as String).toList()),
       ...maps.map((row) => row['imagePath'] as String),
     ];
 
-    await db.delete('folders', where: 'id = ?', whereArgs: [id]);
+    // Les scènes du dossier partent aussi : celles d'ailleurs gardent leur
+    // ordre entre elles (voir forgetPositions)
+    final scenes = await db.rawQuery(
+      '$tree SELECT id FROM scenes WHERE parentFolder IN (SELECT id FROM tree)',
+      [id],
+    );
+    await db.transaction((txn) async {
+      for (final row in scenes) {
+        await SceneTimeService().forgetPositions(txn, row['id'] as String);
+      }
+      await txn.delete('folders', where: 'id = ?', whereArgs: [id]);
+    });
 
     // Liens vers le dossier ou son contenu (tout est supprimé) → texte
     await LinkCleaner.removeDeadLinks();

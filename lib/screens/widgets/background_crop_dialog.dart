@@ -34,6 +34,10 @@ class BackgroundCropDialog extends StatefulWidget {
   final String title;
   final Uint8List? shapeMask;
 
+  /// Force de ce gris (0 à 1). Par défaut, celui du dehors du cadre ; plus
+  /// faible : ce qui est hors de la forme est gardé quand même.
+  final double shapeMaskOpacity;
+
   const BackgroundCropDialog({
     super.key,
     required this.imagePath,
@@ -41,6 +45,7 @@ class BackgroundCropDialog extends StatefulWidget {
     required this.targetHeight,
     this.title = "Recadrer l'image de fond",
     this.shapeMask,
+    this.shapeMaskOpacity = 0.6,
   });
 
   /// Ouvre l'outil et attend le résultat.
@@ -51,6 +56,7 @@ class BackgroundCropDialog extends StatefulWidget {
     required int targetHeight,
     String title = "Recadrer l'image de fond",
     Uint8List? shapeMask,
+    double shapeMaskOpacity = 0.6,
   }) {
     return showDialog<CropArea>(
       context: context,
@@ -61,6 +67,7 @@ class BackgroundCropDialog extends StatefulWidget {
         targetHeight: targetHeight,
         title: title,
         shapeMask: shapeMask,
+        shapeMaskOpacity: shapeMaskOpacity,
       ),
     );
   }
@@ -406,7 +413,7 @@ class _BackgroundCropDialogState extends State<BackgroundCropDialog> {
                             child: Image.memory(
                               widget.shapeMask!,
                               fit: BoxFit.fill,
-                              color: Colors.black.withValues(alpha: 0.6),
+                              color: Colors.black.withValues(alpha: widget.shapeMaskOpacity),
                               colorBlendMode: BlendMode.srcOut,
                               gaplessPlayback: true,
                             ),

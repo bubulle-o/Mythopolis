@@ -27,17 +27,32 @@ class EventRepeat {
   final CalendarDate? until;
   final int? count;
 
+  /// « Depuis toujours » : a lieu chaque année, même avant la date de
+  /// l'évènement (dont l'année ne compte pas). Seulement avec [unit] =
+  /// année et [every] = 1, et sans [count] (on ne saurait pas d'où compter).
+  final bool always;
+
   const EventRepeat({
     required this.unit,
     this.every = 1,
     this.weekdays = const {},
     this.until,
     this.count,
+    this.always = false,
   });
+
+  /// Chaque année, depuis toujours et pour toujours.
+  static const EventRepeat everyYear = EventRepeat(unit: RepeatUnit.year, always: true);
 }
 
-/// Un évènement d'un calendrier (« Bataille du col »).
-/// Obligatoires : le nom et la date de début. Tout le reste peut être vide.
+/// Un évènement d'un calendrier. Il se répète toujours : un calendrier ne
+/// contient pas d'évènement unique. Il y en a deux types :
+/// - l'ÉVÈNEMENT (« Pluie d'étoiles »), avec sa répétition ;
+/// - la NAISSANCE ([isBirth]) : [name] est né le jour [start], et a un
+///   anniversaire chaque année jusqu'à sa mort ([death]).
+/// Le type ne change plus après la création.
+/// Obligatoires : le nom, la date de début et la répétition. Tout le reste
+/// peut être vide.
 ///
 /// En base : table `calendarEvents` ; ses participants, liens et images
 /// sont dans `calendarEventItems`.
@@ -66,13 +81,20 @@ class CalendarEvent {
   final EventTime? startTime;
   final EventTime? endTime;
 
-  /// Sa répétition (null : il n'a lieu qu'une fois). [start] et [end] sont
-  /// alors les dates de la PREMIÈRE fois.
-  final EventRepeat? repeat;
+  /// Sa répétition. [start] et [end] sont les dates de la PREMIÈRE fois.
+  final EventRepeat repeat;
 
-  /// Les fois enlevées de la répétition (supprimées, ou modifiées à part) :
-  /// leur date de début.
+  /// Les fois supprimées de la répétition : leur date de début.
   final List<CalendarDate> skipped;
+
+  /// Est-ce une naissance ? Alors [start] = [end] = la date de naissance, et
+  /// [repeat] ne sert pas (les anniversaires : voir CalendarMath.occurrencesOfLife).
+  final bool isBirth;
+
+  /// Naissance : la date de mort (null : pas de mort), et la fiche, la note
+  /// ou la rubrique de la personne (null : aucune).
+  final CalendarDate? death;
+  final String? birthTarget;
 
   /// Texte mis en forme (Delta JSON de Quill). Vide : pas de description.
   final String description;
@@ -82,8 +104,12 @@ class CalendarEvent {
   final String place;
   final String? placeTarget;
 
-  /// IDs des objets de l'appli : ceux qui participent, et les autres liens.
+  /// Les participants : des objets de l'appli (leurs IDs), et des noms
+  /// simplement écrits.
   final List<String> participants;
+  final List<String> writtenParticipants;
+
+  /// Les autres liens : IDs d'objets de l'appli.
   final List<String> links;
 
   /// Chemins des images.
@@ -99,20 +125,24 @@ class CalendarEvent {
     required this.end,
     this.startTime,
     this.endTime,
-    this.repeat,
+    required this.repeat,
     this.skipped = const [],
+    this.isBirth = false,
+    this.death,
+    this.birthTarget,
     this.description = '',
     this.place = '',
     this.placeTarget,
     this.participants = const [],
+    this.writtenParticipants = const [],
     this.links = const [],
     this.images = const [],
   });
 
-  /// Une copie, avec une autre répétition [repeat] (null : aucune) et ce
-  /// qu'on donne en plus ; le reste ne change pas.
+  /// Une copie, avec une autre répétition [repeat] et ce qu'on donne en
+  /// plus ; le reste ne change pas.
   CalendarEvent copyWithRepeat(
-    EventRepeat? repeat, {
+    EventRepeat repeat, {
     String? id,
     CalendarDate? start,
     CalendarDate? end,
@@ -130,10 +160,14 @@ class CalendarEvent {
         endTime: endTime,
         repeat: repeat,
         skipped: skipped ?? this.skipped,
+        isBirth: isBirth,
+        death: death,
+        birthTarget: birthTarget,
         description: description,
         place: place,
         placeTarget: placeTarget,
         participants: participants,
+        writtenParticipants: writtenParticipants,
         links: links,
         images: images,
       );
@@ -147,11 +181,11 @@ class CalendarEvent {
   factory CalendarEvent.fromMap(
     Map<String, Object?> map, {
     required List<String> participants,
+    required List<String> writtenParticipants,
     required List<String> links,
     required List<String> images,
     required List<CalendarDate> skipped,
   }) {
-    final String? repeatUnit = map['repeatUnit'] as String?;
     final String weekdays = map['repeatWeekdays'] as String? ?? '';
 
     /// L'heure rangée dans les colonnes [hour] et [minute] (null : aucune).
@@ -159,44 +193,43 @@ class CalendarEvent {
         ? null
         : (hour: map[hour] as int, minute: map[minute] as int);
 
+    /// La date rangée dans [side]Year, [side]Month et [side]Day (null :
+    /// aucune).
+    CalendarDate? date(String side) => map['${side}Year'] == null
+        ? null
+        : (
+            year: map['${side}Year'] as int,
+            monthId: map['${side}Month'] as int,
+            day: map['${side}Day'] as int,
+          );
+
     return CalendarEvent(
       id: map['id'] as String,
       parentCalendar: map['parentCalendar'] as String,
       name: map['name'] as String,
       color: map['color'] as int,
       icon: map['icon'] as String?,
-      start: (
-        year: map['startYear'] as int,
-        monthId: map['startMonth'] as int,
-        day: map['startDay'] as int,
-      ),
-      end: (
-        year: map['endYear'] as int,
-        monthId: map['endMonth'] as int,
-        day: map['endDay'] as int,
-      ),
+      start: date('start')!,
+      end: date('end')!,
       startTime: time('startHour', 'startMinute'),
       endTime: time('endHour', 'endMinute'),
-      repeat: repeatUnit == null
-          ? null
-          : EventRepeat(
-              unit: RepeatUnit.values.byName(repeatUnit),
-              every: map['repeatEvery'] as int,
-              weekdays: weekdays.isEmpty ? const {} : weekdays.split(';').map(int.parse).toSet(),
-              until: map['untilYear'] == null
-                  ? null
-                  : (
-                      year: map['untilYear'] as int,
-                      monthId: map['untilMonth'] as int,
-                      day: map['untilDay'] as int,
-                    ),
-              count: map['repeatCount'] as int?,
-            ),
+      repeat: EventRepeat(
+        unit: RepeatUnit.values.byName(map['repeatUnit'] as String),
+        every: map['repeatEvery'] as int,
+        weekdays: weekdays.isEmpty ? const {} : weekdays.split(';').map(int.parse).toSet(),
+        until: date('until'),
+        count: map['repeatCount'] as int?,
+        always: map['repeatAlways'] == 1,
+      ),
       skipped: skipped,
+      isBirth: map['isBirth'] == 1,
+      death: date('death'),
+      birthTarget: map['birthTarget'] as String?,
       description: map['description'] as String,
       place: map['place'] as String,
       placeTarget: map['placeTarget'] as String?,
       participants: participants,
+      writtenParticipants: writtenParticipants,
       links: links,
       images: images,
     );
@@ -218,13 +251,19 @@ class CalendarEvent {
         'endDay': end.day,
         'endHour': endTime?.hour,
         'endMinute': endTime?.minute,
-        'repeatUnit': repeat?.unit.name,
-        'repeatEvery': repeat?.every,
-        'repeatWeekdays': repeat?.weekdays.join(';'),
-        'untilYear': repeat?.until?.year,
-        'untilMonth': repeat?.until?.monthId,
-        'untilDay': repeat?.until?.day,
-        'repeatCount': repeat?.count,
+        'repeatUnit': repeat.unit.name,
+        'repeatEvery': repeat.every,
+        'repeatWeekdays': repeat.weekdays.join(';'),
+        'untilYear': repeat.until?.year,
+        'untilMonth': repeat.until?.monthId,
+        'untilDay': repeat.until?.day,
+        'repeatCount': repeat.count,
+        'repeatAlways': repeat.always ? 1 : 0,
+        'isBirth': isBirth ? 1 : 0,
+        'deathYear': death?.year,
+        'deathMonth': death?.monthId,
+        'deathDay': death?.day,
+        'birthTarget': birthTarget,
         'description': description,
         'place': place,
         'placeTarget': placeTarget,
@@ -236,10 +275,14 @@ class CalendarEvent {
 //           PLACE DE L'ÉVÈNEMENT DANS LE TEMPS     //
 //////////////////////////////////////////////////////
 
+/// La naissance et la mort (null : aucune) d'une personne : deux moments
+/// précis, à minuit dans le calendrier où on les a écrits.
+typedef EventLife = ({EventSpan birth, EventSpan? death});
+
 /// Un évènement, avec ses dates en numéros de jours (voir CalendarMath,
 /// « numéro d'un jour ») et ses heures en minutes depuis minuit : tout ce
-/// qu'il faut pour le dessiner. Un évènement répété en a un par fois (voir
-/// CalendarMath.occurrencesOf).
+/// qu'il faut pour le dessiner. Il y en a un par fois où l'évènement a lieu
+/// (voir CalendarMath.occurrencesOf).
 class EventSpan {
   final CalendarEvent event;
 
@@ -255,14 +298,19 @@ class EventSpan {
   /// évènement du calendrier regardé). Voir RelatedCalendar.
   final EventSpan? original;
 
-  const EventSpan({
+  /// Le nom à montrer : celui de l'évènement ; pour une naissance,
+  /// « Naissance de Elora », « Elora (25 ans) » ou « Mort de Elora ».
+  final String title;
+
+  EventSpan({
     this.original,
+    String? title,
     required this.event,
     required this.firstDay,
     required this.lastDay,
     required this.from,
     required this.to,
-  });
+  }) : title = title ?? event.name;
 
   /// Le même, qui commence le jour [day] : une autre fois de l'évènement.
   EventSpan movedTo(int day) => EventSpan(
@@ -272,6 +320,21 @@ class EventSpan {
         from: from,
         to: to,
       );
+
+  /// Le même, avec un autre nom à montrer.
+  EventSpan titled(String title) => EventSpan(
+        original: original,
+        title: title,
+        event: event,
+        firstDay: firstDay,
+        lastDay: lastDay,
+        from: from,
+        to: to,
+      );
+
+  /// Est-ce une scène, montrée comme un évènement ? (Voir
+  /// CalendarSceneService ; l'ID de [event] est alors celui de la scène.)
+  bool get isScene => event.id.startsWith('scene_');
 
   /// L'évènement a-t-il lieu le jour [day] ?
   bool isOn(int day) => day >= firstDay && day <= lastDay;

@@ -35,6 +35,10 @@ import 'package:mythopolis/providers/rubric_template_provider.dart';
 import 'package:mythopolis/screens/rubric_screen.dart';
 import 'package:mythopolis/screens/widgets/create_rubric_dialog.dart';
 import 'package:mythopolis/services/rubric_service.dart';
+import 'package:mythopolis/models/scene.dart';
+import 'package:mythopolis/providers/scene_provider.dart';
+import 'package:mythopolis/screens/scene_screen.dart';
+import 'package:mythopolis/screens/widgets/create_scene_dialog.dart';
 
 
 //////////////////////////////////////////////////////
@@ -66,7 +70,7 @@ class _FolderScreenState extends State<FolderScreen>
     // (Les rubans suivent eux-mêmes les changements d'onglet : FramedPage)
     _tabController = TabController(length: _tabs.length, vsync: this);
     // Charge le contenu du dossier courant : sous-dossiers, notes, fiches,
-    // rubriques, cartes.
+    // rubriques, cartes, scènes.
     // (Microtask : pas de notifyListeners pendant le build. `mounted` :
     // l'écran a pu être fermé entre-temps.)
     Future.microtask(() {
@@ -76,6 +80,7 @@ class _FolderScreenState extends State<FolderScreen>
       context.read<SheetProvider>().loadSheets(widget.folder.id);
       context.read<RubricProvider>().loadRubrics(widget.folder.id);
       context.read<MapProvider>().loadMaps(widget.folder.id);
+      context.read<SceneProvider>().loadScenes(widget.folder.id);
     });
   }
 
@@ -117,9 +122,15 @@ class _FolderScreenState extends State<FolderScreen>
       sortMode,
     );
 
+    final List<Scene> scenes = sortItems(
+      context.watch<SceneProvider>().getScenes(widget.folder.id)
+          .where((s) => _matches(s.id, s.name)).toList(),
+      sortMode,
+    );
+
     // Onglet « Tout » : tout ensemble, trié (par catégorie : groupes)
     final List<Object> allItems = sortItems<Object>(
-      [...folders, ...notes, ...sheets, ...rubrics, ...maps],
+      [...folders, ...notes, ...sheets, ...rubrics, ...maps, ...scenes],
       sortMode,
     );
 
@@ -129,7 +140,7 @@ class _FolderScreenState extends State<FolderScreen>
       tabs: _tabs,
       tabController: _tabController,
       tabViews: _buildTabViews(
-          context, sortMode, allItems, folders, notes, sheets, rubrics, maps),
+          context, sortMode, allItems, folders, notes, sheets, rubrics, maps, scenes),
       onBack: () => Navigator.maybePop(context),
       onAdd: _showAddMenu,
       // Recherche sur place : chaque onglet ne montre que ce qui correspond
@@ -183,6 +194,7 @@ class _FolderScreenState extends State<FolderScreen>
     context.read<SheetProvider>().loadSheets(widget.folder.id);
     context.read<RubricProvider>().loadRubrics(widget.folder.id);
     context.read<MapProvider>().loadMaps(widget.folder.id);
+    context.read<SceneProvider>().loadScenes(widget.folder.id);
     _loadTags();
   }
 
@@ -192,15 +204,14 @@ class _FolderScreenState extends State<FolderScreen>
       showObjectInfoMenu(context, item, iconRect, onChanged: _reloadContent);
 
   /// Les 5 onglets du dossier, de haut en bas (même ordre que la
-  /// recherche). « Fiches » réunit les fiches ET les rubriques (nom
-  /// raccourci pour que le ruban prenne moins de place).
+  /// recherche). « Rubriques & Fiches » et « Cartes & Scènes » sont écrits
+  /// sur 2 lignes (\n) : leurs rubans sont plus hauts que les autres.
   static const List<RibbonTab> _tabs = [
     (icon: TabIcon.image('tout_onglet.png'), label: 'Tout'),
     (icon: TabIcon.folder(), label: 'Dossiers'),
-    // Les livres ont déjà leurs couleurs
-    (icon: TabIcon.image('onglet_dark_note.png', tinted: false), label: 'Notes'),
-    (icon: TabIcon.image('onglet_sheet.png'), label: 'Fiches'),
-    (icon: TabIcon.image('onglet_map.png'), label: 'Cartes'),
+    (icon: TabIcon.image('onglet_note.png', scale: 0.75), label: 'Notes'),
+    (icon: TabIcon.image('onglet_sheet.png'), label: 'Rubriques\n& Fiches'),
+    (icon: TabIcon.image('onglet_map.png'), label: 'Cartes\n& Scènes'),
   ];
 
   /// Le contenu de chaque onglet (une grille par onglet).
@@ -213,6 +224,7 @@ class _FolderScreenState extends State<FolderScreen>
     List<Sheet> sheets,
     List<Rubric> rubrics,
     List<MapModel> maps,
+    List<Scene> scenes,
   ) {
     // Pendant une recherche, cases un peu plus hautes : les étiquettes
     // trouvées s'écrivent sous le nom
@@ -231,6 +243,7 @@ class _FolderScreenState extends State<FolderScreen>
           else if (item is Sheet) {return _buildSheetTile(context, item); }
           else if (item is Rubric) {return _buildRubricTile(context, item); }
           else if (item is MapModel) {return _buildMapTile(context, item); }
+          else if (item is Scene) {return _buildSceneTile(context, item); }
           else {return SizedBox.shrink(); } // widget vide invisible
         },
       ),
@@ -249,20 +262,56 @@ class _FolderScreenState extends State<FolderScreen>
         itemBuilder: (context, index) => _buildNoteTile(context, notes[index]),
       ),
 
-      // ── Onglet "Fiches" : fiches et rubriques ──────
+      // ── Onglet "Rubriques & Fiches" ────────────────
       _buildSheetsTab(sortMode, sheets, rubrics, cellHeight),
 
-      // ── Onglet "Cartes" ────────────────────────────
-      ItemGrid(
-        itemCount: maps.length,
-        cellHeight: cellHeight,
-        itemBuilder: (context, index) => _buildMapTile(context, maps[index]),
-      ),
+      // ── Onglet "Cartes & Scènes" ───────────────────
+      _buildMapsTab(sortMode, maps, scenes, cellHeight),
     ];
   }
 
-  /// L'onglet « Fiches » (fiches ET rubriques), selon le tri choisi :
-  /// - par catégorie : les fiches, puis les rubriques, chaque groupe sous
+  /// L'onglet « Cartes & Scènes » : même principe que « Rubriques &
+  /// Fiches » (voir _buildSheetsTab), les cartes puis les scènes.
+  Widget _buildMapsTab(
+    SortMode sortMode,
+    List<MapModel> maps,
+    List<Scene> scenes,
+    double cellHeight,
+  ) {
+    if (sortMode == SortMode.category) {
+      return SectionedItemGrid(sections: [
+        if (maps.isNotEmpty)
+          (
+            title: 'Cartes',
+            itemCount: maps.length,
+            cellHeight: cellHeight,
+            itemBuilder: (context, index) => _buildMapTile(context, maps[index]),
+          ),
+        if (scenes.isNotEmpty)
+          (
+            title: 'Scènes',
+            itemCount: scenes.length,
+            cellHeight: cellHeight,
+            itemBuilder: (context, index) => _buildSceneTile(context, scenes[index]),
+          ),
+      ]);
+    }
+
+    final List<Object> items = sortItems<Object>([...maps, ...scenes], sortMode);
+    return ItemGrid(
+      itemCount: items.length,
+      cellHeight: cellHeight,
+      itemBuilder: (context, index) {
+        final Object item = items[index];
+        return item is MapModel
+            ? _buildMapTile(context, item)
+            : _buildSceneTile(context, item as Scene);
+      },
+    );
+  }
+
+  /// L'onglet « Rubriques & Fiches », selon le tri choisi :
+  /// - par catégorie : les rubriques, puis les fiches, chaque groupe sous
   ///   son titre (un groupe vide n'a pas de titre) ;
   /// - sinon (alphabétique, dernière modification) : tout mélangé dans une
   ///   seule grille, sans titre.
@@ -274,19 +323,19 @@ class _FolderScreenState extends State<FolderScreen>
   ) {
     if (sortMode == SortMode.category) {
       return SectionedItemGrid(sections: [
-        if (sheets.isNotEmpty)
-          (
-            title: 'Fiches',
-            itemCount: sheets.length,
-            cellHeight: cellHeight,
-            itemBuilder: (context, index) => _buildSheetTile(context, sheets[index]),
-          ),
         if (rubrics.isNotEmpty)
           (
             title: 'Rubriques',
             itemCount: rubrics.length,
             cellHeight: cellHeight,
             itemBuilder: (context, index) => _buildRubricTile(context, rubrics[index]),
+          ),
+        if (sheets.isNotEmpty)
+          (
+            title: 'Fiches',
+            itemCount: sheets.length,
+            cellHeight: cellHeight,
+            itemBuilder: (context, index) => _buildSheetTile(context, sheets[index]),
           ),
       ]);
     }
@@ -315,15 +364,17 @@ class _FolderScreenState extends State<FolderScreen>
     context.read<SheetProvider>().loadSheets(widget.folder.id);
     context.read<RubricProvider>().loadRubrics(widget.folder.id);
     context.read<MapProvider>().loadMaps(widget.folder.id);
+    context.read<SceneProvider>().loadScenes(widget.folder.id);
     context.read<SheetTemplateProvider>().loadTemplates();
     context.read<RubricTemplateProvider>().loadTemplates();
   }
 
   /// Bouton + : fenêtre (au milieu de l'écran) importer, nouveau
-  /// dossier, note, fiche, rubrique ou carte.
+  /// dossier, note, fiche, rubrique, carte ou scène.
   Future<void> _showAddMenu(BuildContext anchor) async {
-    final String? choice = await showAddDialog<String>(context, rowLengths: [2, 4], [
-      // 1re ligne : Importer, Dossier ; 2e ligne : Note, Fiche, Rubrique, Carte
+    final String? choice = await showAddDialog<String>(context, rowLengths: [3, 4], [
+      // 1re ligne : Importer, Dossier, Note ; 2e ligne : Fiche, Rubrique,
+      // Carte, Scène
       (
         value: 'import',
         icon: const Icon(Icons.file_download, color: Colors.white, size: addIconSize),
@@ -355,6 +406,11 @@ class _FolderScreenState extends State<FolderScreen>
         icon: whiteObjectIcon(ObjectKind.map, size: addIconSize),
         label: 'Carte',
       ),
+      (
+        value: 'scene',
+        icon: whiteObjectIcon(ObjectKind.scene, size: addIconSize),
+        label: 'Scène',
+      ),
     ]);
     if (!mounted) return;
     switch (choice) {
@@ -363,6 +419,7 @@ class _FolderScreenState extends State<FolderScreen>
       case 'sheet': _createSheet(context);
       case 'rubric': _createRubric(context);
       case 'map': _showCreateMapDialog(context);
+      case 'scene': _createScene(context);
     }
   }
 
@@ -451,6 +508,18 @@ class _FolderScreenState extends State<FolderScreen>
     );
   }
 
+  /// Tuile d'une scène. Double clic : l'ouvre.
+  Widget _buildSceneTile(BuildContext context, Scene scene) {
+    return GridItem(
+      image: objectIconOf(scene, size: FramedDesign.gridIconSize),
+      name: scene.name,
+      tags: _foundTagsOf(scene.id),
+      onInfo: (iconRect) => _showInfo(scene, iconRect),
+      onContextMenu: (iconRect) => showItemMenu(context, scene, iconRect),
+      onOpen: () => _openScene(context, scene),
+    );
+  }
+
 
   //////////////////////////////////////////////////////
   //                   OUVERTURE                      //
@@ -490,6 +559,18 @@ class _FolderScreenState extends State<FolderScreen>
       ),
     );
     if (context.mounted) context.read<MapProvider>().loadMaps(widget.folder.id);
+  }
+
+  /// Ouvre une scène ([editMode] : directement en édition), puis recharge
+  /// la liste au retour.
+  Future<void> _openScene(BuildContext context, Scene scene, {bool editMode = false}) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => SceneScreen(scene: scene, startInEditMode: editMode),
+      ),
+    );
+    if (context.mounted) context.read<SceneProvider>().loadScenes(widget.folder.id);
   }
 
   /// Note tout juste créée : ouverte directement en édition ; en quittant
@@ -534,6 +615,14 @@ class _FolderScreenState extends State<FolderScreen>
     if (id == null || !context.mounted) return; // annulé
     final Rubric rubric = await RubricService().loadRubric(id);
     if (context.mounted) await _openRubric(context, rubric, editMode: true);
+  }
+
+  /// « Nouvelle scène » : fenêtre de création (nom + frises), puis
+  /// ouverture en édition.
+  Future<void> _createScene(BuildContext context) async {
+    final Scene? scene = await CreateSceneDialog.show(context, widget.folder.id);
+    if (scene == null || !context.mounted) return; // annulé
+    await _openScene(context, scene, editMode: true);
   }
 
   void _showCreateFolderDialog(BuildContext context) {

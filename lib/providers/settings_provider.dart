@@ -17,6 +17,7 @@ class SettingsProvider extends ChangeNotifier {
   // Noms des réglages dans le fichier
   static const String _themeKey = 'theme';
   static const String _sortKey = 'sortMode';
+  static const String _tutorialKey = 'showTutorial';
 
   /// Lit les réglages mémorisés. À appeler une fois au démarrage, avant
   /// d'afficher l'appli (main.dart). Valeur inconnue ou absente : défaut.
@@ -35,6 +36,7 @@ class SettingsProvider extends ChangeNotifier {
       (m) => m.name == prefs.getString(_sortKey),
       orElse: () => SortMode.category,
     );
+    showTutorial = prefs.getBool(_tutorialKey) ?? true;
   }
 
 
@@ -82,5 +84,22 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sortKey, mode.name);
+  }
+
+
+  //////////////////////////////////////////////////////
+  //                    TUTORIEL                      //
+  //////////////////////////////////////////////////////
+
+  /// Le dossier « Tutoriel » et ses exemples sont-ils montrés à l'accueil ?
+  /// (Masqués, ils restent dans la base : on peut les remontrer.)
+  bool showTutorial = true;
+
+  /// Montre ou masque le tutoriel, le mémorise et notifie l'UI.
+  Future<void> setShowTutorial(bool show) async {
+    showTutorial = show;
+    notifyListeners();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_tutorialKey, show);
   }
 }

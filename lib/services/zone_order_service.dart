@@ -1,5 +1,6 @@
 import 'package:mythopolis/services/choice_zone_service.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Déplacement d'une zone dans l'ordre d'empilement de son type.
@@ -89,7 +90,7 @@ class ZoneOrderService {
       final Map<String, Object?> copy = Map.of(rows.first);
 
       // Nouvel ID : le numéro suivant le plus grand de la table
-      final String? lastId = (await txn.rawQuery('SELECT MAX(id) FROM $table'))
+      final String? lastId = (await txn.rawQuery('SELECT MAX(id) FROM $table $notTutorial'))
           .first['MAX(id)'] as String?;
       final int next = lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
       final String newId = prefix + next.toString().padLeft(8, '0');

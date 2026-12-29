@@ -15,6 +15,7 @@ import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Service responsable des rubriques (tables rubrics et rubricValues).
@@ -88,7 +89,7 @@ class RubricService {
   /// [db] : la base, ou la transaction en cours.
   static Future<int> nextRowNumber(DatabaseExecutor db) async {
     final String? lastId =
-        (await db.rawQuery('SELECT MAX(id) AS m FROM rubricRows')).first['m'] as String?;
+        (await db.rawQuery('SELECT MAX(id) AS m FROM rubricRows $notTutorial')).first['m'] as String?;
     return lastId == null ? 1 : int.parse(lastId.substring(_rowPrefix.length)) + 1;
   }
 
@@ -99,7 +100,7 @@ class RubricService {
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
     final String? lastId =
-        (await db.rawQuery('SELECT MAX(id) AS m FROM rubrics')).first['m'] as String?;
+        (await db.rawQuery('SELECT MAX(id) AS m FROM rubrics $notTutorial')).first['m'] as String?;
     final int next = lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;
     return _prefix + next.toString().padLeft(5, '0');
   }

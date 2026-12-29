@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:mythopolis/services/app_storage.dart';
+import 'package:mythopolis/services/database_backup.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:path/path.dart' as p;
 
@@ -19,6 +20,9 @@ import 'package:path/path.dart' as p;
 /// Conséquence : on ne supprime jamais un fichier directement. On supprime
 /// d'abord la ligne en base, puis on appelle [releaseIfUnused], qui
 /// n'efface le fichier que si plus aucune page ni zone photo ne l'utilise.
+/// Tant qu'une ancienne base est de côté (voir DatabaseBackup), RIEN n'est
+/// effacé : elle utilise peut-être cette image. Le ménage du démarrage s'en
+/// chargera quand elle ne sera plus là.
 class FileStore {
   FileStore._();
 
@@ -54,6 +58,7 @@ class FileStore {
   /// (photo) ne l'utilise. À appeler APRÈS avoir mis à jour la base.
   static Future<void> releaseIfUnused(String? path) async {
     if (path == null) return;
+    if (await DatabaseBackup.hasSetAsideDatabase()) return;
     if (await isUsed(path)) return;
     final File file = File(path);
     if (await file.exists()) await file.delete();
@@ -72,6 +77,7 @@ class FileStore {
     final Set<String> candidates = {...paths.whereType<String>()};
     if (candidates.isEmpty) return;
     if (candidates.length == 1) return releaseIfUnused(candidates.first);
+    if (await DatabaseBackup.hasSetAsideDatabase()) return;
 
     final db = await DatabaseHelper().database;
     // 1. Tous les chemins encore enregistrés en base (fonds, photos,
@@ -81,18 +87,26 @@ class FileStore {
       UNION SELECT photoPath FROM photoZones WHERE photoPath IS NOT NULL
       UNION SELECT bannerPath FROM notes WHERE bannerPath IS NOT NULL
       UNION SELECT bannerOriginalPath FROM notes WHERE bannerOriginalPath IS NOT NULL
+      UNION SELECT bannerPath FROM scenes WHERE bannerPath IS NOT NULL
+      UNION SELECT bannerOriginalPath FROM scenes WHERE bannerOriginalPath IS NOT NULL
+      UNION SELECT timelineImagePath FROM scenes WHERE timelineImagePath IS NOT NULL
       UNION SELECT imagePath FROM maps
       UNION SELECT v.value FROM rubricValues v
         JOIN rubricFields f ON f.id = v.fieldId WHERE f.type = 'photo'
       UNION SELECT imagePath FROM rubricChoices WHERE imagePath IS NOT NULL
       UNION SELECT imagePath FROM zoneChoices WHERE imagePath IS NOT NULL
+      UNION SELECT imagePath FROM sceneParticipants WHERE imagePath IS NOT NULL
+      UNION SELECT value FROM sceneFields WHERE type = 'photo' AND value IS NOT NULL
+      UNION SELECT value FROM calendarEventItems WHERE kind = 'image'
+      UNION SELECT imagePath FROM calendarMonths WHERE imagePath IS NOT NULL
     ''');
     final Set<String> used = {for (final row in rows) row['path'] as String};
-    // 2. Le texte des notes, lu une fois : une image insérée y est écrite
-    //    (on y cherche le nom du fichier, comme dans isUsed)
+    // 2. Le texte des notes et des scènes, lu une fois : une image insérée
+    //    y est écrite (on y cherche le nom du fichier, comme dans isUsed)
     final List<String> contents = [
       for (final row in await db.rawQuery(
-          'SELECT content FROM notes WHERE content IS NOT NULL'))
+          'SELECT content FROM notes WHERE content IS NOT NULL '
+          'UNION ALL SELECT content FROM scenes WHERE content IS NOT NULL'))
         row['content'] as String,
     ];
 
@@ -142,6 +156,24 @@ class FileStore {
     }
     // Image d'un choix de menu déroulant (template de fiche ou fiche)
     if (await anyRow('SELECT COUNT(*) AS n FROM zoneChoices WHERE imagePath = ?', [path])) {
+      return true;
+    }
+    // Image d'un participant ou d'une ligne d'une scène, d'un évènement ou
+    // d'un mois de calendrier
+    if (await anyRow('SELECT COUNT(*) AS n FROM sceneParticipants WHERE imagePath = ?', [path]) ||
+        await anyRow(
+            "SELECT COUNT(*) AS n FROM sceneFields WHERE type = 'photo' AND value = ?", [path]) ||
+        await anyRow(
+            "SELECT COUNT(*) AS n FROM calendarEventItems WHERE kind = 'image' AND value = ?",
+            [path]) ||
+        await anyRow('SELECT COUNT(*) AS n FROM calendarMonths WHERE imagePath = ?', [path])) {
+      return true;
+    }
+    // Scènes : bannière, image de la frise, et images de leur texte (comme
+    // les notes, voir juste en dessous)
+    if (await anyRow('SELECT COUNT(*) AS n FROM scenes WHERE bannerPath = ? '
+        'OR bannerOriginalPath = ? OR timelineImagePath = ? OR content LIKE ?',
+        [path, path, path, '%${p.basename(path)}%'])) {
       return true;
     }
     // Images des notes : le chemin est écrit DANS le texte (JSON) de la

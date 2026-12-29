@@ -4,6 +4,7 @@ import 'package:mythopolis/providers/settings_provider.dart';
 import 'package:mythopolis/screens/widgets/graphism_manager.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
+import 'package:mythopolis/screens/widgets/restore_backup_dialog.dart';
 import 'package:mythopolis/screens/widgets/tag_manager.dart';
 import 'package:mythopolis/utils/decode_size.dart';
 import 'package:mythopolis/utils/enum.dart';
@@ -20,7 +21,8 @@ import 'package:provider/provider.dart';
 /// (cadre doré et trait vertical déjà dessinés).
 /// - titre « Paramètres » en haut ;
 /// - à GAUCHE du trait : Thèmes (2 ronds marbrés), Trier (menu
-///   déroulant), Compte (texte seulement, pour l'instant) ;
+///   déroulant), tutoriel, « Restaurer une copie », Compte (texte
+///   seulement, pour l'instant) ;
 /// - à DROITE : Gestion des designs (icônes par défaut + nom).
 /// Les titres sont en doré, le reste en blanc. Un choix (thème, tri)
 /// s'applique tout de suite, la fenêtre RESTE ouverte. Tout est mémorisé
@@ -119,7 +121,11 @@ class _SettingsDialog extends StatelessWidget {
             // ── Titre ──
             placed(_titleArea, const Center(child: _UnderlinedTitle('Paramètres'))),
             // ── Colonne de gauche ──
-            placed(_leftArea, _LeftColumn(settings: settings)),
+            // (Défile si la fenêtre est trop petite : elle est bien remplie)
+            placed(
+              _leftArea,
+              SingleChildScrollView(child: _LeftColumn(settings: settings)),
+            ),
             // ── Colonne de droite ──
             placed(_rightArea, const _DesignColumn()),
           ],
@@ -282,6 +288,41 @@ class _LeftColumn extends StatelessWidget {
             if (mode != null) settings.setSortMode(mode);
           },
         ),
+        // ── Montrer ou masquer le tutoriel ──
+        // Une ligne basse (24 px) : la colonne est presque pleine. Un clic
+        // n'importe où sur la ligne change la case.
+        InkWell(
+          onTap: () => settings.setShowTutorial(!settings.showTutorial),
+          child: Row(
+            children: [
+              const Expanded(child: Text('Afficher le tutoriel', style: _whiteText)),
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: Checkbox(
+                  value: settings.showTutorial,
+                  onChanged: (show) => settings.setShowTutorial(show ?? true),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // ── Restaurer une copie de la base ──
+        // Une ligne basse aussi (20 px) : ouvre la liste des copies par
+        // date (voir restore_backup_dialog.dart).
+        InkWell(
+          onTap: () => showRestoreBackup(context),
+          child: const Row(
+            children: [
+              Expanded(child: Text('Restaurer une copie', style: _whiteText)),
+              // Même largeur que la case du dessus : bien alignés
+              SizedBox(
+                width: 24,
+                child: Icon(Icons.history, color: Colors.white, size: 18),
+              ),
+            ],
+          ),
+        ),
         _sectionLine,
 
         // ── Compte : texte seulement pour l'instant ──
@@ -421,7 +462,7 @@ class _DesignColumn extends StatelessWidget {
           style: newObjectStyle(ObjectKind.pin)!,
           size: _iconSize,
         ),
-        label: 'Pin',
+        label: 'Épingle',
         open: _manager(ManagedGraphism.pin),
       ),
       (

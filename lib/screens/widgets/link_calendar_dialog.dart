@@ -128,6 +128,7 @@ class _LinkCalendarDialogState extends State<LinkCalendarDialog> {
             // Autre calendrier choisi : on repart de champs neufs
             key: ValueKey(calendar.calendar.id),
             calendarMath: calendar.calendarMath,
+            calendarId: calendar.calendar.id,
             onChanged: (date) => setState(() => onChanged(date)),
           ),
         ],

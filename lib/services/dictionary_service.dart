@@ -2,6 +2,7 @@ import 'package:mythopolis/models/dictionary.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
 import 'package:mythopolis/utils/sorting.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service des dictionnaires et de leurs mots :
 /// - les dictionnaires (créer, renommer, colorier, supprimer) ;
@@ -197,7 +198,7 @@ class DictionaryService {
   Future<String> _generateId(String table, String prefix) async {
     final db = await DatabaseHelper().database;
     final String? lastId =
-        (await db.rawQuery('SELECT MAX(id) AS last FROM $table')).first['last'] as String?;
+        (await db.rawQuery('SELECT MAX(id) AS last FROM $table $notTutorial')).first['last'] as String?;
     final int nextId = lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
     return prefix + nextId.toString().padLeft(5, '0');
   }

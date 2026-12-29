@@ -7,6 +7,9 @@ import 'package:flutter_quill/flutter_quill.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/models/calendar_event.dart';
+import 'package:mythopolis/models/note.dart';
+import 'package:mythopolis/models/rubric.dart';
+import 'package:mythopolis/models/sheet.dart';
 import 'package:mythopolis/screens/widgets/calendar_date_fields.dart';
 import 'package:mythopolis/screens/widgets/color_choice_dialog.dart';
 import 'package:mythopolis/screens/widgets/event_icon.dart';
@@ -26,12 +29,14 @@ import 'package:mythopolis/utils/text_textures.dart';
 //       FENÊTRE POUR CRÉER / MODIFIER UN ÉVÈNEMENT //
 //////////////////////////////////////////////////////
 
-/// Fenêtre d'un évènement :
-/// - visibles : nom, couleur, icône, début, fin, « toute la journée »,
-///   répétition, description ;
-/// - repliés, dans « Plus d'options » : lieu, participants, liens, images.
-/// Seuls le nom et la date de début sont obligatoires (la fin suit le
-/// début toute seule).
+/// Fenêtre d'un évènement. À la création, on choisit d'abord son type :
+/// - ÉVÈNEMENT : début (« depuis toujours » : jour et mois seulement, ou « à
+///   une date »), fin ou durée, « toute la journée », répétition ;
+/// - NAISSANCE : date de naissance, date de mort et fiche facultatives.
+/// Pour les deux : nom, couleur, icône, description, et, repliés dans
+/// « Plus d'options » : lieu, participants, liens, images.
+/// Seuls le nom et la première date sont obligatoires (la fin suit le début
+/// toute seule).
 class EventEditDialog extends StatefulWidget {
   final CalendarMath calendarMath;
 
@@ -39,31 +44,18 @@ class EventEditDialog extends StatefulWidget {
   /// voulu.
   final CalendarEvent initial;
 
-  /// false : on modifie une seule fois d'un évènement répété, la répétition
-  /// n'est donc pas proposée.
-  final bool canRepeat;
-
-  const EventEditDialog({
-    super.key,
-    required this.calendarMath,
-    required this.initial,
-    this.canRepeat = true,
-  });
+  const EventEditDialog({super.key, required this.calendarMath, required this.initial});
 
   /// Ouvre la fenêtre. Retourne true si l'évènement a été enregistré.
   static Future<bool?> show(
     BuildContext context, {
     required CalendarMath calendarMath,
     required CalendarEvent initial,
-    bool canRepeat = true,
   }) =>
       showDialog<bool>(
         context: context,
-        builder: (context) => EventEditDialog(
-          calendarMath: calendarMath,
-          initial: initial,
-          canRepeat: canRepeat,
-        ),
+        barrierDismissible: false, // un clic à côté ne perd pas la saisie
+        builder: (context) => EventEditDialog(calendarMath: calendarMath, initial: initial),
       );
 
   @override
@@ -73,6 +65,20 @@ class EventEditDialog extends StatefulWidget {
 class _EventEditDialogState extends State<EventEditDialog> {
   CalendarMath get _math => widget.calendarMath;
   CalendarEvent get _initial => widget.initial;
+
+  /// Un évènement tout neuf (sinon : on en modifie un, ou la suite d'un).
+  late final bool _isNew = _initial.id.isEmpty && _initial.name.isEmpty;
+
+  /// Naissance ou évènement ? Ne se choisit qu'à la création.
+  late bool _isBirth = _initial.isBirth;
+
+  // ── Naissance ──
+  /// Y a-t-il une date de mort ? Et laquelle (null : pas une date correcte).
+  late bool _hasDeath = _initial.death != null;
+  late CalendarDate? _death = _initial.death;
+
+  /// La fiche, la note ou la rubrique de la personne (null : aucune).
+  late String? _birthTarget = _initial.birthTarget;
 
   // ── Champs visibles ──
   late final TextEditingController _name = TextEditingController(text: _initial.name);
@@ -114,6 +120,10 @@ class _EventEditDialogState extends State<EventEditDialog> {
   late final TextEditingController _place = TextEditingController(text: _initial.place);
   late String? _placeTarget = _initial.placeTarget;
   late final List<String> _participants = [..._initial.participants];
+  late final List<String> _writtenParticipants = [..._initial.writtenParticipants];
+
+  /// Le nom de participant en train d'être écrit.
+  final TextEditingController _participantName = TextEditingController();
   late final List<String> _links = [..._initial.links];
   late final List<String> _images = [..._initial.images];
 
@@ -145,7 +155,9 @@ class _EventEditDialogState extends State<EventEditDialog> {
 
   @override
   void dispose() {
-    for (final controller in [_name, _startHour, _startMinute, _endHour, _endMinute, _place]) {
+    for (final controller in [
+      _name, _startHour, _startMinute, _endHour, _endMinute, _place, _participantName,
+    ]) {
       controller.dispose();
     }
     _description.dispose();
@@ -171,12 +183,19 @@ class _EventEditDialogState extends State<EventEditDialog> {
   /// Ce qui ne va pas dans les heures ou dans l'ordre des dates (null :
   /// rien). Une date qui n'existe pas a déjà son message sous ses champs.
   String? get _problem {
+    if (_isBirth) {
+      if (!_hasDeath || _start == null || _death == null) return null;
+      return _math.dayNumberOfDate(_death!) < _math.dayNumberOfDate(_start!)
+          ? 'La mort est avant la naissance.'
+          : null;
+    }
     final EventTime? from = _timeIn(_startHour, _startMinute);
     final EventTime? to = _timeIn(_endHour, _endMinute);
     if (!_allDay && (from == null || to == null)) {
       return 'Les heures vont de 0 à ${_math.settings.hoursPerDay - 1}, '
           'les minutes de 0 à ${_math.settings.minutesPerHour - 1}.';
     }
+    if (_repeat.always && _end == null) return 'La durée est de 1 jour au moins.';
     if (_start == null || _end == null) return null;
     final int days = _math.dayNumberOfDate(_end!) - _math.dayNumberOfDate(_start!);
     if (days < 0 || (days == 0 && !_allDay && _math.minuteOf(to!) < _math.minuteOf(from!))) {
@@ -189,13 +208,23 @@ class _EventEditDialogState extends State<EventEditDialog> {
       !_saving &&
       _name.text.trim().isNotEmpty &&
       _start != null &&
-      _end != null &&
       _problem == null &&
-      _repeat.problem(_math, _startDay) == null;
+      (_isBirth
+          ? !_hasDeath || _death != null
+          : _end != null && _repeat.problem(_math, _startDay) == null);
 
   /// Les fois enlevées de la répétition. Si le début a été déplacé, elles se
   /// décalent avec lui : elles restent enlevées.
   List<CalendarDate> _movedSkipped() {
+    if (_repeat.always) {
+      // Il avait lieu plusieurs fois par an : elles ne veulent plus rien dire
+      if (_initial.repeat.unit != RepeatUnit.year) return const [];
+      // Une fois par an : la même année, au nouveau jour
+      return [
+        for (final CalendarDate date in _initial.skipped)
+          (year: date.year, monthId: _start!.monthId, day: _start!.day),
+      ];
+    }
     final int shift = _startDay - _math.dayNumberOfDate(_initial.start);
     if (shift == 0) return _initial.skipped;
     return [
@@ -219,9 +248,29 @@ class _EventEditDialogState extends State<EventEditDialog> {
     });
   }
 
+  /// Les champs vont être refaits (autre type, ou autre début) : une date
+  /// fausse est remplacée par la dernière correcte.
+  void _repairDates() {
+    _start ??= _math.dateAt(_startDay);
+    if (_end == null || _math.dayNumberOfDate(_end!) < _startDay) _end = _start;
+    _endVersion++;
+  }
+
+  /// Choix du type.
+  void _setBirth(bool isBirth) => setState(() {
+        _repairDates();
+        _isBirth = isBirth;
+      });
+
+  /// Choix du début : « Depuis toujours » ou « À une date ».
+  void _setAlways(bool always) => setState(() {
+        _repairDates();
+        _repeat.setAlways(always);
+      });
+
   Future<void> _submit() async {
     setState(() => _saving = true);
-    final EventRepeat? repeat = _repeat.result;
+    _addWrittenParticipant(); // un nom écrit mais pas encore ajouté
     final String place = _place.text.trim();
     final bool hasDescription = _description.document.toPlainText().trim().isNotEmpty;
     try {
@@ -230,17 +279,22 @@ class _EventEditDialogState extends State<EventEditDialog> {
         parentCalendar: _initial.parentCalendar,
         name: _name.text.trim(),
         color: _color,
-        icon: _icon,
+        // (Naissance : l'icône ne se choisit pas ; une ancienne est gardée)
+        icon: _isBirth ? _initial.icon : _icon,
         start: _start!,
-        end: _end!,
-        startTime: _allDay ? null : _timeIn(_startHour, _startMinute),
-        endTime: _allDay ? null : _timeIn(_endHour, _endMinute),
-        repeat: repeat,
-        skipped: repeat == null ? const [] : _movedSkipped(),
+        end: _isBirth ? _start! : _end!,
+        startTime: _isBirth || _allDay ? null : _timeIn(_startHour, _startMinute),
+        endTime: _isBirth || _allDay ? null : _timeIn(_endHour, _endMinute),
+        repeat: _isBirth ? EventRepeat.everyYear : _repeat.result,
+        skipped: _isBirth ? const [] : _movedSkipped(),
+        isBirth: _isBirth,
+        death: _isBirth && _hasDeath ? _death : null,
+        birthTarget: _isBirth ? _birthTarget : null,
         description: hasDescription ? jsonEncode(_description.document.toDelta().toJson()) : '',
         place: place,
         placeTarget: place.isEmpty ? null : _placeTarget,
         participants: _participants,
+        writtenParticipants: _writtenParticipants,
         links: _links,
         images: _images,
       ));
@@ -274,7 +328,9 @@ class _EventEditDialogState extends State<EventEditDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                _initial.id.isEmpty ? 'Nouvel évènement' : "Modifier l'évènement",
+                _isBirth
+                    ? (_isNew ? 'Nouvelle naissance' : 'Modifier la naissance')
+                    : (_isNew ? 'Nouvel évènement' : "Modifier l'évènement"),
                 style: MenuLook.title(context),
                 textAlign: TextAlign.center,
               ),
@@ -285,51 +341,17 @@ class _EventEditDialogState extends State<EventEditDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      // (Naissance demandée d'avance : pas de choix)
+                      if (_isNew && !_initial.isBirth)
+                        _buildRadios(
+                          _isBirth,
+                          const {false: 'Évènement', true: 'Naissance'},
+                          _setBirth,
+                        ),
                       _buildName(),
                       const SizedBox(height: 16),
-                      _buildMoment(
-                        'Début *',
-                        CalendarDateFields(
-                          calendarMath: _math,
-                          initial: _initial.start,
-                          withOutsideDays: true,
-                          onChanged: _onStartChanged,
-                        ),
-                        _startHour,
-                        _startMinute,
-                      ),
-                      const SizedBox(height: 8),
-                      _buildMoment(
-                        'Fin',
-                        CalendarDateFields(
-                          key: ValueKey(_endVersion),
-                          calendarMath: _math,
-                          initial: _end,
-                          withOutsideDays: true,
-                          onChanged: (date) => setState(() => _end = date),
-                        ),
-                        _endHour,
-                        _endMinute,
-                      ),
-                      if (problem != null)
-                        Text(problem,
-                            style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                      CheckboxListTile(
-                        value: _allDay,
-                        contentPadding: EdgeInsets.zero,
-                        controlAffinity: ListTileControlAffinity.leading,
-                        title: const Text('Toute la journée'),
-                        onChanged: (checked) => setState(() => _allDay = checked!),
-                      ),
-                      if (widget.canRepeat) ...[
-                        EventRepeatFields(
-                          calendarMath: _math,
-                          draft: _repeat,
-                          startDay: _startDay,
-                          onChanged: () => setState(() {}),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
+                      ...(_isBirth ? _buildBirth(problem) : _buildDates(problem)),
+                      const SizedBox(height: 12),
                       const Text('Description'),
                       const SizedBox(height: 4),
                       ..._buildDescription(),
@@ -360,7 +382,196 @@ class _EventEditDialogState extends State<EventEditDialog> {
     );
   }
 
-  /// Le nom, puis le rond de couleur et l'icône.
+  /// Des choix côte à côte, un seul possible : ( • ) Évènement ( ) Naissance.
+  /// [choices] : les valeurs et leur texte.
+  Widget _buildRadios(bool value, Map<bool, String> choices, ValueChanged<bool> onPicked) {
+    return RadioGroup<bool>(
+      groupValue: value,
+      onChanged: (picked) => onPicked(picked!),
+      child: Wrap(
+        spacing: 16,
+        children: [
+          for (final MapEntry(key: choice, value: label) in choices.entries)
+            InkWell(
+              onTap: () => onPicked(choice), // le texte se clique aussi
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [Radio<bool>(value: choice), Text(label), const SizedBox(width: 8)],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Le message [problem], en rouge.
+  Widget _buildProblem(String problem) =>
+      Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error));
+
+  /// Évènement : son début, sa fin et sa répétition.
+  List<Widget> _buildDates(String? problem) {
+    final bool always = _repeat.always;
+    return [
+      _buildMoment(
+        'Début *',
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildRadios(
+              always,
+              const {true: 'Depuis toujours, chaque année', false: 'À une date'},
+              _setAlways,
+            ),
+            CalendarDateFields(
+              key: ValueKey(always), // refaits si on change de choix
+              calendarMath: _math,
+              calendarId: _initial.parentCalendar,
+              initial: _start ?? _initial.start,
+              withOutsideDays: true,
+              withYear: !always,
+              onChanged: _onStartChanged,
+            ),
+          ],
+        ),
+        _startHour,
+        _startMinute,
+      ),
+      const SizedBox(height: 8),
+      if (always)
+        _buildMoment('Durée', _buildDuration(), _endHour, _endMinute, timeWord: "jusqu'à")
+      else
+        _buildMoment(
+          'Fin',
+          CalendarDateFields(
+            key: ValueKey(_endVersion),
+            calendarMath: _math,
+            calendarId: _initial.parentCalendar,
+            initial: _end,
+            withOutsideDays: true,
+            onChanged: (date) => setState(() => _end = date),
+          ),
+          _endHour,
+          _endMinute,
+        ),
+      if (problem != null) _buildProblem(problem),
+      CheckboxListTile(
+        value: _allDay,
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: const Text('Toute la journée'),
+        onChanged: (checked) => setState(() => _allDay = checked!),
+      ),
+      EventRepeatFields(
+        calendarId: _initial.parentCalendar,
+        calendarMath: _math,
+        draft: _repeat,
+        startDay: _startDay,
+        onChanged: () => setState(() {}),
+      ),
+    ];
+  }
+
+  /// « Depuis toujours » : la fin n'a pas d'année, on écrit combien de jours
+  /// ça dure. [_end] en est déduit.
+  Widget _buildDuration() {
+    final CalendarDate? end = _end;
+    return Row(
+      children: [
+        SizedBox(
+          width: 64,
+          child: TextFormField(
+            key: ValueKey(_endVersion),
+            initialValue: end == null ? '' : '${_math.dayNumberOfDate(end) - _startDay + 1}',
+            textAlign: TextAlign.center,
+            keyboardType: TextInputType.number,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(3),
+            ],
+            onChanged: (text) => setState(() {
+              final int days = int.tryParse(text) ?? 0;
+              _end = days < 1 ? null : _math.dateAt(_startDay + days - 1);
+            }),
+          ),
+        ),
+        const SizedBox(width: 8),
+        const Text('jour(s)'),
+      ],
+    );
+  }
+
+  /// Naissance : ses dates, et la fiche de la personne.
+  List<Widget> _buildBirth(String? problem) => [
+        const Text('Date de naissance *'),
+        CalendarDateFields(
+          calendarMath: _math,
+          calendarId: _initial.parentCalendar,
+          initial: _start ?? _initial.start,
+          withOutsideDays: true,
+          onChanged: _onStartChanged,
+        ),
+        CheckboxListTile(
+          value: _hasDeath,
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          title: const Text('Date de mort'),
+          onChanged: (checked) => setState(() {
+            _hasDeath = checked!;
+            _death ??= _start; // une date de départ
+          }),
+        ),
+        if (_hasDeath)
+          CalendarDateFields(
+            calendarMath: _math,
+            calendarId: _initial.parentCalendar,
+            initial: _death,
+            withOutsideDays: true,
+            onChanged: (date) => setState(() => _death = date),
+          ),
+        if (problem != null) _buildProblem(problem),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            const Text('Fiche, note ou rubrique'),
+            const SizedBox(width: 12),
+            if (_nodeOf(_birthTarget) case final ObjectNode node)
+              Flexible(
+                child: ObjectPill(
+                  node: node,
+                  onRemove: () => setState(() => _birthTarget = null),
+                ),
+              )
+            else
+              TextButton.icon(
+                onPressed: _tree == null ? null : _pickBirthTarget, // objets pas encore lus
+                icon: const Icon(Icons.link, size: 18),
+                label: const Text('Relier'),
+              ),
+          ],
+        ),
+      ];
+
+  /// « Relier » : choisit la fiche de la personne. Nom encore vide : il
+  /// prend celui de l'objet.
+  Future<void> _pickBirthTarget() async {
+    final ObjectNode? node = await showObjectPicker(
+      context,
+      title: 'Relier la naissance',
+      // Sans les dossiers ni les cartes, donc sans décalage
+      tree: [
+        for (final ObjectNode node in _tree!)
+          if (node.item is Sheet || node.item is Note || node.item is Rubric)
+            (id: node.id, name: node.name, depth: 0, item: node.item),
+      ],
+    );
+    if (node == null || !mounted) return;
+    setState(() {
+      _birthTarget = node.id;
+      if (_name.text.trim().isEmpty) _name.text = node.name;
+    });
+  }
+
+  /// Le nom, puis le rond de couleur et l'icône (sauf pour une naissance).
   Widget _buildName() {
     return Row(
       children: [
@@ -386,7 +597,8 @@ class _EventEditDialogState extends State<EventEditDialog> {
           tooltip: "Couleur de l'évènement",
         ),
         // L'icône choisie, ou un dessin « ajouter » s'il n'y en a pas
-        IconButton(
+        // (une naissance n'a pas d'icône)
+        if (!_isBirth) IconButton(
           onPressed: () async {
             final picked = await showEventIconPicker(context, current: _icon, color: _color);
             if (picked != null && mounted) setState(() => _icon = picked.icon);
@@ -401,20 +613,22 @@ class _EventEditDialogState extends State<EventEditDialog> {
   }
 
   /// Début ou fin : la date, et l'heure à côté (dessous sur un petit écran ;
-  /// cachée si l'évènement dure toute la journée).
+  /// cachée si l'évènement dure toute la journée). [timeWord] : le mot devant
+  /// l'heure.
   Widget _buildMoment(
     String label,
     Widget date,
     TextEditingController hour,
-    TextEditingController minute,
-  ) {
+    TextEditingController minute, {
+    String timeWord = 'à',
+  }) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final bool wide = constraints.maxWidth >= 700;
         final Widget time = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('à'),
+            Text(timeWord),
             const SizedBox(width: 8),
             _buildTimeField(hour),
             const Text(' h '),
@@ -496,6 +710,7 @@ class _EventEditDialogState extends State<EventEditDialog> {
     // Déjà ouvert si l'évènement utilise une de ces options
     final bool used = _initial.place.isNotEmpty ||
         _initial.participants.isNotEmpty ||
+        _initial.writtenParticipants.isNotEmpty ||
         _initial.links.isNotEmpty ||
         _initial.images.isNotEmpty;
     return ExpansionTile(
@@ -533,8 +748,9 @@ class _EventEditDialogState extends State<EventEditDialog> {
               ),
           ],
         ),
-        _buildObjects('Participants', _participants, 'Ajouter un participant'),
-        _buildObjects('Liens', _links, 'Ajouter un lien'),
+        _buildParticipants(),
+        _buildTitle('Liens', _tree == null ? null : () => _pickObject(_links, 'Ajouter un lien')),
+        Wrap(spacing: 8, runSpacing: 6, children: _buildPills(_links)),
         _buildTitle('Images', _addImage),
         Wrap(
           spacing: 8,
@@ -563,37 +779,81 @@ class _EventEditDialogState extends State<EventEditDialog> {
         ),
       );
 
-  /// Une liste d'objets [ids] (participants ou liens), en pastilles.
-  Widget _buildObjects(String title, List<String> ids, String pickerTitle) {
-    final List<ObjectNode>? tree = _tree;
+  /// Choisit un objet de l'appli à ajouter à la liste [ids] (participants ou
+  /// liens).
+  Future<void> _pickObject(List<String> ids, String title) async {
+    final ObjectNode? node = await showObjectPicker(
+      context,
+      title: title,
+      // Sans ceux qui y sont déjà
+      tree: _tree!.where((node) => !ids.contains(node.id)).toList(),
+    );
+    if (node != null && mounted) setState(() => ids.add(node.id));
+  }
+
+  /// Les objets de la liste [ids], en pastilles.
+  List<Widget> _buildPills(List<String> ids) => [
+        for (final String id in ids)
+          if (_nodeOf(id) case final ObjectNode node)
+            ObjectPill(node: node, onRemove: () => setState(() => ids.remove(id))),
+      ];
+
+  /// Les participants : un nom à écrire (Entrée ou « + » l'ajoute), ou un
+  /// objet de l'appli à relier.
+  Widget _buildParticipants() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTitle(
-          title,
-          tree == null
-              ? null // objets pas encore lus
-              : () async {
-                  final ObjectNode? node = await showObjectPicker(
-                    context,
-                    title: pickerTitle,
-                    // Sans ceux qui y sont déjà
-                    tree: tree.where((node) => !ids.contains(node.id)).toList(),
-                  );
-                  if (node != null && mounted) setState(() => ids.add(node.id));
-                },
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _participantName,
+                decoration: InputDecoration(
+                  labelText: 'Participants',
+                  hintText: 'Écrire un nom',
+                  suffixIcon: IconButton(
+                    onPressed: () => setState(_addWrittenParticipant),
+                    icon: const Icon(Icons.add, size: 18),
+                    tooltip: 'Ajouter ce nom',
+                  ),
+                ),
+                // Entrée ajoute le nom et garde le curseur, pour le suivant
+                onEditingComplete: () => setState(_addWrittenParticipant),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: _tree == null
+                  ? null // objets pas encore lus
+                  : () => _pickObject(_participants, 'Ajouter un participant'),
+              icon: const Icon(Icons.link, size: 18),
+              label: const Text('Relier'),
+            ),
+          ],
         ),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 6,
           children: [
-            for (final String id in ids)
-              if (_nodeOf(id) case final ObjectNode node)
-                ObjectPill(node: node, onRemove: () => setState(() => ids.remove(id))),
+            ..._buildPills(_participants),
+            for (final String name in _writtenParticipants)
+              ObjectPill.text(
+                name,
+                onRemove: () => setState(() => _writtenParticipants.remove(name)),
+              ),
           ],
         ),
       ],
     );
+  }
+
+  /// Ajoute le nom écrit dans le champ (rien s'il est vide ou déjà là).
+  void _addWrittenParticipant() {
+    final String name = _participantName.text.trim();
+    if (name.isNotEmpty && !_writtenParticipants.contains(name)) _writtenParticipants.add(name);
+    _participantName.clear();
   }
 
   /// « Relier » : choisit l'objet du lieu. Lieu encore vide : il prend le

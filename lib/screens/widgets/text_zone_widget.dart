@@ -10,6 +10,7 @@ import 'package:mythopolis/screens/widgets/dashed_border_painter.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/internal_links.dart';
 import 'package:mythopolis/utils/placeholder.dart';
+import 'package:mythopolis/utils/theme_assets.dart';
 
 
 //////////////////////////////////////////////////////
@@ -205,6 +206,7 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
   /// sans taille choisie fait kCanvasDefaultFontSize (34) au lieu de 16
   /// (16 px est minuscule sur une page de 1240 px de large).
   /// Paragraphes et listes ; le reste (gras, couleurs…) ne change pas.
+  /// Les liens restent foncés : la page est blanche, même en thème sombre.
   static DefaultStyles _canvasTextStyles(BuildContext context) {
     final DefaultStyles quill = DefaultStyles.getInstance(context);
     final DefaultTextBlockStyle paragraph = quill.paragraph!;
@@ -212,6 +214,7 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
     TextStyle bigger(TextStyle style) => style.copyWith(fontSize: kCanvasDefaultFontSize);
 
     return DefaultStyles(
+      link: quill.link!.copyWith(color: AppColors.pageLink),
       paragraph: paragraph.copyWith(style: bigger(paragraph.style)),
       lists: DefaultListBlockStyle(
         bigger(lists.style),

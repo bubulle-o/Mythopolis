@@ -21,6 +21,7 @@ import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// L'image choisie pour un choix de menu déroulant : le fichier d'origine
@@ -1178,7 +1179,7 @@ class RubricTemplateService {
   /// Le numéro suivant le plus grand id de [table].
   Future<int> _nextNumber(DatabaseExecutor db, String table, String prefix) async {
     final String? lastId =
-        (await db.rawQuery('SELECT MAX(id) AS m FROM $table')).first['m'] as String?;
+        (await db.rawQuery('SELECT MAX(id) AS m FROM $table $notTutorial')).first['m'] as String?;
     return lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
   }
 

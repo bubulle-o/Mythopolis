@@ -17,6 +17,15 @@ import 'package:mythopolis/utils/icon_catalog.dart';
 /// Une action du menu : son icône, son texte, ce qu'elle fait.
 typedef MenuAction = ({IconData icon, String label, VoidCallback onTap});
 
+/// L'image personnelle d'une scène, dans le menu : [path], celle d'avant
+/// (null = aucune) ; [pick] en choisit une autre et retourne son chemin (null
+/// = annulé) ; [remove] l'enlève.
+typedef MenuImage = ({
+  String? path,
+  Future<String?> Function() pick,
+  Future<void> Function() remove,
+});
+
 /// Menu du clic droit sur l'icône d'un objet :
 /// - tout l'écran s'assombrit, SAUF l'icône (redessinée par-dessus) ;
 /// - le menu s'ouvre à côté de l'icône : à droite s'il y a la place,
@@ -30,11 +39,13 @@ typedef MenuAction = ({IconData icon, String label, VoidCallback onTap});
 ///   un clic ouvre le choix de couleur ;
 /// - « Design… » (si le type a des designs) : fenêtre avec tous les
 ///   designs ;
+/// - « Image… » et « Enlever l'image » (si [image] est donnée : scènes) ;
+/// - « Icône… » (si [onPickIcon] est donné : scènes) ;
 /// - les [actions] (Renommer, Déplacer…) : un clic ferme le menu puis
 ///   lance l'action ;
 /// - les [bottomActions] (Exporter), tout en bas, après un 2e trait doré.
 ///
-/// Un changement de couleur ou de design est enregistré tout de suite
+/// Un changement de couleur, de design ou d'image est enregistré tout de suite
 /// ([onStyleChanged]) ; le menu reste ouvert et l'icône éclairée change
 /// en direct. Le menu se ferme en cliquant à côté.
 ///
@@ -48,6 +59,8 @@ Future<void> showObjectMenu(
   ObjectKind? kind,
   IconStyle? style,
   Future<void> Function(IconStyle style)? onStyleChanged,
+  MenuImage? image,
+  VoidCallback? onPickIcon,
   Widget? noteIcon,
 }) {
   return showGeneralDialog(
@@ -63,6 +76,8 @@ Future<void> showObjectMenu(
       kind: kind,
       style: style,
       onStyleChanged: onStyleChanged,
+      image: image,
+      onPickIcon: onPickIcon,
       noteIcon: noteIcon,
     ),
   );
@@ -76,6 +91,8 @@ class _ObjectMenu extends StatefulWidget {
   final ObjectKind? kind;
   final IconStyle? style;
   final Future<void> Function(IconStyle style)? onStyleChanged;
+  final MenuImage? image;
+  final VoidCallback? onPickIcon;
   final Widget? noteIcon;
 
   const _ObjectMenu({
@@ -85,6 +102,8 @@ class _ObjectMenu extends StatefulWidget {
     required this.kind,
     required this.style,
     required this.onStyleChanged,
+    required this.image,
+    required this.onPickIcon,
     required this.noteIcon,
   });
 
@@ -95,6 +114,22 @@ class _ObjectMenu extends StatefulWidget {
 class _ObjectMenuState extends State<_ObjectMenu> {
   /// Apparence actuelle de l'icône (change en direct).
   late IconStyle? _style = widget.style;
+
+  /// Image actuelle d'une scène (change en direct aussi ; null = aucune).
+  late String? _image = widget.image?.path;
+
+  /// « Image… » : choisit une autre image.
+  Future<void> _pickImage(MenuImage image) async {
+    final String? path = await image.pick();
+    if (path != null && mounted) setState(() => _image = path);
+  }
+
+  /// « Enlever l'image ». (L'icône ne la montre plus AVANT que son fichier
+  /// soit effacé.)
+  Future<void> _removeImage(MenuImage image) async {
+    setState(() => _image = null);
+    await image.remove();
+  }
 
   /// Nouvelle apparence : affichée tout de suite, puis enregistrée.
   Future<void> _apply(IconStyle style) async {
@@ -138,7 +173,7 @@ class _ObjectMenuState extends State<_ObjectMenu> {
           rect: rect,
           child: IgnorePointer(
             child: kind != null && style != null
-                ? ObjectIcon(kind: kind, style: style, size: rect.shortestSide)
+                ? ObjectIcon(kind: kind, style: style, size: rect.shortestSide, image: _image)
                 : (widget.noteIcon ?? const SizedBox.shrink()),
           ),
         ),
@@ -153,12 +188,20 @@ class _ObjectMenuState extends State<_ObjectMenu> {
   }
 
   /// Les lignes du haut du menu : ronds de couleur (s'il y a des couches
-  /// coloriables) et « Design… » (si le type a des designs).
+  /// coloriables), « Design… » (si le type a des designs), l'image et l'icône
+  /// (scènes).
   List<Widget> _styleRows(ObjectKind? kind, IconStyle? style) {
     if (kind == null || style == null) return const [];
     return [
       if (IconCatalog.colorCount(kind, style.design) > 0) _buildColorDots(kind, style),
       if (IconCatalog.hasDesigns(kind)) _buildRow(Icons.style, 'Design…', _pickDesign),
+      if (widget.image case final MenuImage image) ...[
+        _buildRow(Icons.image_outlined, 'Image…', () => _pickImage(image)),
+        if (_image != null)
+          _buildRow(Icons.hide_image_outlined, "Enlever l'image", () => _removeImage(image)),
+      ],
+      if (widget.onPickIcon case final VoidCallback onPickIcon)
+        _buildRow(Icons.add_location_alt_outlined, 'Icône…', onPickIcon),
     ];
   }
 

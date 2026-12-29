@@ -7,6 +7,7 @@ import 'package:mythopolis/models/photo_zone.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service responsable des opérations CRUD sur les zones photo.
 /// Même fonctionnement que TextZoneService : une zone appartient à une
@@ -62,7 +63,7 @@ class PhotoZoneService {
   /// Génère un ID unique incrémental au format "photoZone_00000001".
   Future<String> _generateId() async {
     final db = await DatabaseHelper().database;
-    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM photoZones'))
+    String? lastId = (await db.rawQuery('SELECT MAX(id) FROM photoZones $notTutorial'))
         .first['MAX(id)'] as String?;
     int nextId =
         lastId == null ? 1 : int.parse(lastId.substring(_prefix.length)) + 1;

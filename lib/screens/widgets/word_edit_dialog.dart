@@ -48,6 +48,7 @@ class WordEditDialog extends StatefulWidget {
   }) {
     return showDialog(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) => WordEditDialog(title: title, initial: initial, onSubmit: onSubmit),
     );
   }

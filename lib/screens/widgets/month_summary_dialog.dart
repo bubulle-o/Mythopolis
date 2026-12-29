@@ -4,8 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/models/calendar_event.dart';
+import 'package:mythopolis/models/timeline.dart';
+import 'package:mythopolis/screens/widgets/event_icon.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/screens/widgets/word_popup.dart';
+import 'package:mythopolis/services/calendar_scene_service.dart';
+import 'package:mythopolis/services/timeline_drawing_service.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 
 
@@ -17,8 +22,11 @@ import 'package:mythopolis/utils/calendar_math.dart';
 /// jours, ses saisons, les jours hors mois affichés avec lui, et combien
 /// d'évènements il contient. Une ligne vide n'est pas montrée.
 ///
-/// En bas, s'il y a des calendriers associés : lesquels afficher, à cocher.
-/// Les évènements changent tout de suite, la fenêtre reste ouverte.
+/// Puis les scènes dont on ne connaît pas le jour exact : un clic en ouvre
+/// une.
+///
+/// En bas, s'il y en a : les calendriers associés et les frises à afficher, à
+/// cocher. Les évènements et les scènes changent tout de suite, la fenêtre reste ouverte.
 class MonthSummaryDialog extends StatelessWidget {
   final CalendarMath calendarMath;
 
@@ -37,6 +45,17 @@ class MonthSummaryDialog extends StatelessWidget {
   final bool Function(String calendarId) isShown;
   final void Function(String calendarId, bool isShown) onShownChanged;
 
+  /// Les frises des calendriers affichés, et ce qu'il faut faire quand on en
+  /// coche ou décoche une. (Une fonction : la liste change quand on coche un
+  /// calendrier.)
+  final List<Timeline> Function() timelines;
+  final void Function(Timeline timeline, bool isShown) onTimelineShown;
+
+  /// Les scènes de ce mois dont on ne connaît pas le jour, et ce que fait un
+  /// clic sur l'une d'elles.
+  final List<CalendarScene> Function() vagueScenes;
+  final ValueChanged<EventSpan> onOpenScene;
+
   const MonthSummaryDialog({
     super.key,
     required this.calendarMath,
@@ -46,6 +65,10 @@ class MonthSummaryDialog extends StatelessWidget {
     required this.calendars,
     required this.isShown,
     required this.onShownChanged,
+    required this.timelines,
+    required this.onTimelineShown,
+    required this.vagueScenes,
+    required this.onOpenScene,
   });
 
   @override
@@ -61,14 +84,22 @@ class MonthSummaryDialog extends StatelessWidget {
     final outside = calendarMath.outsideDaysAround(month);
     final List<CalendarMonth> outsideDays = [...outside.before, ...outside.after];
 
-    // Un évènement répété compte une seule fois, même s'il revient plusieurs
-    // fois dans le mois
-    final int single = spans.where((span) => span.event.repeat == null).length;
-    final int repeated = spans
-        .where((span) => span.event.repeat != null)
-        .map((span) => span.event.id)
-        .toSet()
-        .length;
+    // Les scènes sans jour précis, selon ce qu'on sait d'elles
+    final List<CalendarScene> vague = vagueScenes();
+    final List<EventSpan> thisMonth = [
+      for (final scene in vague)
+        if (scene.precision == ScenePrecision.month) scene.span,
+    ];
+    final List<EventSpan> thisYear = [
+      for (final scene in vague)
+        if (scene.precision == ScenePrecision.year) scene.span,
+    ];
+    final List<Timeline> shownTimelines = timelines();
+
+    // Les évènements et les scènes. Un évènement compte une seule fois, même
+    // s'il revient plusieurs fois dans le mois. (Pas les scènes « pendant
+    // cette année » : on ne sait pas si c'est ce mois-ci.)
+    final int count = spans.map((span) => span.event.id).toSet().length + thisMonth.length;
 
     return FramedDialog(
       title: Text('${entry.name}, ${calendarMath.yearLabel(year)}'),
@@ -97,8 +128,12 @@ class MonthSummaryDialog extends StatelessWidget {
                 _buildLine(outsideDays.length == 1 ? 'Jour hors mois' : 'Jours hors mois', [
                   for (final CalendarMonth day in outsideDays) Text(day.name),
                 ]),
-              _buildLine('Évènements récurrents', [Text('$repeated')]),
-              _buildLine('Évènements exceptionnels', [Text('$single')]),
+              _buildLine('Évènements', [Text('$count')]),
+              if (thisMonth.isNotEmpty)
+                _buildLine('Pendant ce mois', [for (final span in thisMonth) _buildScene(span)]),
+              if (thisYear.isNotEmpty)
+                _buildLine(
+                    'Pendant cette année', [for (final span in thisYear) _buildScene(span)]),
               if (calendars.length > 1) ...[
                 const Divider(),
                 const Text('Calendriers affichés',
@@ -113,6 +148,22 @@ class MonthSummaryDialog extends StatelessWidget {
                         ? '${calendar.name} (celui-ci)'
                         : calendar.name),
                     onChanged: (checked) => onShownChanged(calendar.id, checked!),
+                  ),
+              ],
+              if (shownTimelines.isNotEmpty) ...[
+                const Divider(),
+                const Text('Frises affichées', style: TextStyle(fontWeight: FontWeight.bold)),
+                for (final Timeline timeline in shownTimelines)
+                  CheckboxListTile(
+                    value: timeline.isShown,
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(timeline.name),
+                    // Sa couleur, comme dans la légende des frises
+                    secondary: IconColorDot(
+                        color: TimelineDrawingService.colorOf(timeline), size: 16),
+                    onChanged: (checked) => onTimelineShown(timeline, checked!),
                   ),
               ],
             ],
@@ -143,6 +194,30 @@ class MonthSummaryDialog extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  /// Une scène sans jour précis : son icône (sinon un rond), de sa couleur, et
+  /// son nom souligné. Un clic l'ouvre.
+  Widget _buildScene(EventSpan span) {
+    final String? icon = span.event.icon;
+    return InkWell(
+      onTap: () => onOpenScene(span),
+      child: Text.rich(TextSpan(children: [
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: icon == null
+                ? IconColorDot(color: span.event.color, size: 12)
+                : EventIcon(design: icon, color: span.event.color, size: 18),
+          ),
+        ),
+        TextSpan(
+          text: span.title,
+          style: const TextStyle(decoration: TextDecoration.underline),
+        ),
+      ])),
     );
   }
 

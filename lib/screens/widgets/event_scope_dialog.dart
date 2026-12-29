@@ -3,27 +3,28 @@ import 'package:mythopolis/screens/widgets/menu_frame.dart';
 
 
 //////////////////////////////////////////////////////
-//        ÉVÈNEMENT RÉPÉTÉ : LEQUEL CHANGER ?       //
+//        QUELLES FOIS D'UN ÉVÈNEMENT CHANGER ?     //
 //////////////////////////////////////////////////////
 
-/// Quelles fois d'un évènement répété on modifie ou supprime.
+/// Quelles fois d'un évènement on modifie ou supprime. ([whole] : une
+/// naissance, qui n'a pas de fois à choisir.)
 enum EventScope {
-  one('Celui-ci'),
-  next('Celui-ci et les suivants'),
-  all('Tous');
+  one('Celle-ci'),
+  next('Celle-ci et les suivantes'),
+  all('Toutes'),
+  whole('Supprimer');
 
   final String label;
   const EventScope(this.label);
 }
 
-/// Demande quelles fois changer. [isFirst] : c'est la première fois, donc
-/// « les suivants » voudrait dire « tous » et n'est pas proposé.
-/// Retourne null si on annule.
+/// Demande quelles fois changer, parmi [choices]. Retourne null si on
+/// annule.
 Future<EventScope?> showEventScopeDialog(
   BuildContext context, {
   required String title,
-  String? message,
-  required bool isFirst,
+  required String message,
+  required List<EventScope> choices,
 }) {
   return showDialog<EventScope>(
     context: context,
@@ -34,14 +35,13 @@ Future<EventScope?> showEventScopeDialog(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(message ?? 'Cet évènement se répète.', textAlign: TextAlign.center),
+            Text(message, textAlign: TextAlign.center),
             const SizedBox(height: 8),
-            for (final EventScope scope in EventScope.values)
-              if (scope != EventScope.next || !isFirst)
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, scope),
-                  child: Text(scope.label),
-                ),
+            for (final EventScope scope in choices)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, scope),
+                child: Text(scope.label),
+              ),
           ],
         ),
       ),

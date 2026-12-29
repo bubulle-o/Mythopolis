@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:mythopolis/services/app_storage.dart';
+import 'package:mythopolis/services/database_backup.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
@@ -26,6 +27,9 @@ import 'package:path_provider/path_provider.dart';
 /// fichiers (ex. Documents/photos). On ne touche donc QU'aux fichiers dont
 /// le nom suit exactement le format de l'appli, et un fichier n'est
 /// supprimé de Documents qu'après une copie vérifiée.
+/// Et tant qu'une ancienne base est de côté (voir DatabaseBackup), les
+/// étapes 1 à 3 sont en pause : aucune image n'est déplacée, renommée ni
+/// supprimée, pour que cette base reste utilisable avec ses images.
 class StorageMaintenance {
   StorageMaintenance._();
 
@@ -48,6 +52,10 @@ class StorageMaintenance {
     ('photoZones', 'photoPath'),
     ('notes', 'bannerPath'),
     ('notes', 'bannerOriginalPath'),
+    ('scenes', 'bannerPath'),
+    ('scenes', 'bannerOriginalPath'),
+    ('scenes', 'timelineImagePath'),
+    ('sceneParticipants', 'imagePath'),
     ('maps', 'imagePath'),
     ('ratings', 'fullPath'),
     ('ratings', 'emptyPath'),
@@ -61,9 +69,12 @@ class StorageMaintenance {
     // l'utilisateur travaille) ne sont jamais supprimés ici, voir étape 3
     final DateTime sessionStart = DateTime.now();
     try {
-      await _moveFromDocuments();
-      await _mergeDuplicates();
-      await _deleteUnusedFiles(sessionStart);
+      // Ancienne base de côté : on ne touche à aucune image
+      if (!await DatabaseBackup.hasSetAsideDatabase()) {
+        await _moveFromDocuments();
+        await _mergeDuplicates();
+        await _deleteUnusedFiles(sessionStart);
+      }
       // 4. Liens vers des objets supprimés → texte (voir LinkCleaner)
       await LinkCleaner.removeDeadLinks();
     } catch (_) {
@@ -206,6 +217,11 @@ class StorageMaintenance {
       UNION SELECT photoPath FROM photoZones WHERE photoPath IS NOT NULL
       UNION SELECT bannerPath FROM notes WHERE bannerPath IS NOT NULL
       UNION SELECT bannerOriginalPath FROM notes WHERE bannerOriginalPath IS NOT NULL
+      UNION SELECT bannerPath FROM scenes WHERE bannerPath IS NOT NULL
+      UNION SELECT bannerOriginalPath FROM scenes WHERE bannerOriginalPath IS NOT NULL
+      UNION SELECT timelineImagePath FROM scenes WHERE timelineImagePath IS NOT NULL
+      UNION SELECT imagePath FROM sceneParticipants WHERE imagePath IS NOT NULL
+      UNION SELECT value FROM sceneFields WHERE type = 'photo' AND value IS NOT NULL
       UNION SELECT imagePath FROM maps
       UNION SELECT fullPath FROM ratings WHERE isBuiltIn = 0
       UNION SELECT emptyPath FROM ratings WHERE isBuiltIn = 0
@@ -218,8 +234,9 @@ class StorageMaintenance {
     ''');
     final Set<String> used = rows.map((row) => _key(row['path'] as String)).toSet();
 
-    // Images insérées dans les notes : on lit le texte de chaque note
-    final notes = await db.rawQuery('SELECT content FROM notes WHERE content IS NOT NULL');
+    // Images insérées dans les notes et les scènes : on lit chaque texte
+    final notes = await db.rawQuery('SELECT content FROM notes WHERE content IS NOT NULL '
+        'UNION ALL SELECT content FROM scenes WHERE content IS NOT NULL');
     for (final row in notes) {
       for (final String path in NoteService.imagePathsInContent(row['content'] as String?)) {
         used.add(_key(path));

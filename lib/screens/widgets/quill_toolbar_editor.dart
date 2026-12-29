@@ -515,7 +515,7 @@ class _QuillToolbarState extends State<QuillToolbar> {
   /// Ouvre un dialog pour choisir la cible d'un lien interne
   /// (dossier, note ou fiche) et son texte affiché, puis l'insère.
   void _showLinkPicker(BuildContext context) async {
-    final List<ObjectNode> tree = await loadObjectTree(context);
+    final List<ObjectNode> tree = await loadObjectTree(context, withScenes: true);
     if (!context.mounted) return;
     final TextEditingController nameController = TextEditingController();
     String selectedId = '';

@@ -59,6 +59,9 @@ class FramedDesign {
   static const double _tabDrawingLeft = 820;
   /// Hauteur d'un ruban à l'écran.
   static const double tabHeight = 44;
+  /// Hauteur d'un ruban dont le nom est sur 2 lignes : l'image est étirée
+  /// en hauteur (même largeur), l'icône garde sa taille.
+  static const double tabTallHeight = 60;
   /// Largeur d'un ruban à l'écran (proportions de l'image gardées).
   static const double tabWidth = _tabImageWidth * tabHeight / _tabImageHeight;
   /// Bord gauche du dessin, mesuré depuis le bord gauche du ruban.
@@ -132,6 +135,8 @@ class FramedDesign {
 /// Un onglet en ruban : son icône et son nom (écrit à côté de l'icône
 /// quand le ruban sort). Ses couleurs dépendent de sa place dans la liste
 /// (voir FramedDesign.tabColor).
+/// Un retour à la ligne (\n) dans le nom l'écrit sur 2 lignes : le ruban
+/// est alors plus haut (FramedDesign.tabTallHeight).
 typedef RibbonTab = ({TabIcon icon, String label});
 
 
@@ -424,12 +429,24 @@ class _FramedPageState extends State<FramedPage> {
   //                ONGLETS EN RUBANS                 //
   //////////////////////////////////////////////////////
 
+  /// Hauteur d'un ruban : plus grande si son nom est sur 2 lignes.
+  double _ribbonHeight(RibbonTab tab) => tab.label.contains('\n')
+      ? FramedDesign.tabTallHeight
+      : FramedDesign.tabHeight;
+
   /// Les rubans les uns sous les autres, au milieu du bord gauche.
   Widget _buildTabRibbons(double screenHeight) {
-    const double height = FramedDesign.tabHeight;
     const double gap = 8;
-    final int count = widget.tabs.length;
-    final double total = count * height + (count - 1) * gap;
+    // Position du haut de chaque ruban : on descend à chaque fois de la
+    // hauteur du ruban + l'écart (ils n'ont pas tous la même hauteur)
+    final List<double> tops = [];
+    double y = 0;
+    for (final RibbonTab tab in widget.tabs) {
+      tops.add(y);
+      y += _ribbonHeight(tab) + gap;
+    }
+    // Hauteur de l'ensemble : pas d'écart après le dernier ruban
+    final double total = y - gap;
 
     return Positioned(
       left: 0,
@@ -438,8 +455,8 @@ class _FramedPageState extends State<FramedPage> {
       height: total,
       child: Stack(
         children: [
-          for (int i = 0; i < count; i++)
-            _buildTabRibbon(i, top: i * (height + gap)),
+          for (int i = 0; i < widget.tabs.length; i++)
+            _buildTabRibbon(i, top: tops[i]),
         ],
       ),
     );
@@ -449,11 +466,12 @@ class _FramedPageState extends State<FramedPage> {
   /// nom et une petite marge. Elle dépend donc de la longueur du nom
   /// (« Notes » sort moins que « Templates »), sans dépasser l'image.
   double _extendedVisible(RibbonTab tab) {
-    // Mesure la largeur du nom, écrit dans le style des rubans
+    // Mesure la largeur du nom, écrit dans le style des rubans (sur
+    // 2 lignes : la largeur de la plus longue)
     final TextPainter painter = TextPainter(
       text: TextSpan(text: tab.label, style: FramedDesign.tabLabelStyle),
       textDirection: TextDirection.ltr,
-      maxLines: 1,
+      maxLines: 2,
     )..layout();
     final double visible = FramedDesign.tabCollapsedVisible +
         FramedDesign.tabLabelGap +
@@ -463,8 +481,8 @@ class _FramedPageState extends State<FramedPage> {
     return math.min(visible, FramedDesign.tabWidth);
   }
 
-  /// Un ruban. Il fait toujours la même taille (pointes jamais
-  /// déformées) : pour le « rentrer », on le décale vers la gauche, hors
+  /// Un ruban. Il fait toujours la même largeur (seul un nom sur 2 lignes
+  /// l'étire en hauteur, voir _ribbonHeight) : pour le « rentrer », on le décale vers la gauche, hors
   /// de l'écran, en ne laissant voir que le dessin et les pointes.
   /// Il sort (assez pour montrer son nom) quand il est sélectionné ou
   /// survolé.
@@ -475,6 +493,10 @@ class _FramedPageState extends State<FramedPage> {
     // Partie visible : avec le nom si sorti, sinon juste le dessin
     final double visible =
         extended ? _extendedVisible(tab) : FramedDesign.tabCollapsedVisible;
+    final double height = _ribbonHeight(tab);
+    // Ruban plus haut : on descend l'icône de la moitié de la hauteur en
+    // plus, pour qu'elle reste au milieu (0 pour un ruban normal)
+    final double iconShift = (height - FramedDesign.tabHeight) / 2;
 
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 180),
@@ -482,7 +504,7 @@ class _FramedPageState extends State<FramedPage> {
       top: top,
       left: visible - FramedDesign.tabWidth,
       width: FramedDesign.tabWidth,
-      height: FramedDesign.tabHeight,
+      height: height,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hoveredTab = index),
@@ -495,7 +517,10 @@ class _FramedPageState extends State<FramedPage> {
               _ribbonLayer(FramedDesign.tabImage, FramedDesign.tabColor(index, count)),
               _ribbonLayer(FramedDesign.tabBorderImage, FramedDesign.tabBorderColor(index, count)),
               // 3. L'icône
-              Positioned.fromRect(rect: FramedDesign.tabIconRect, child: tab.icon),
+              Positioned.fromRect(
+                rect: FramedDesign.tabIconRect.translate(0, iconShift),
+                child: tab.icon,
+              ),
               // Le nom, en violet, juste à gauche du dessin. Il est
               // toujours là, mais hors de l'écran tant que le ruban est
               // rentré : il n'apparaît que quand le ruban sort.
@@ -508,7 +533,9 @@ class _FramedPageState extends State<FramedPage> {
                   alignment: Alignment.centerRight,
                   child: Text(
                     tab.label,
-                    maxLines: 1,
+                    maxLines: 2,
+                    // Sur 2 lignes : l'une au-dessus de l'autre, centrées
+                    textAlign: TextAlign.center,
                     style: FramedDesign.tabLabelStyle,
                   ),
                 ),

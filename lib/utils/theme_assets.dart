@@ -47,6 +47,15 @@ class AppColors {
   /// pages des fiches et des templates.
   static const Color toolbarFill = Color(0xFF292A35);
 
+  /// Liens et mots du dictionnaire dans les textes, en thème sombre : gris
+  /// lavande très clair. Quill prend la couleur `secondary` du thème pour
+  /// ses liens, mais dans l'ancien Material : voir withLightLinks (main.dart).
+  static const Color darkLink = Color(0xFFEDE7F6);
+
+  /// Liens sur les pages des fiches et des templates (blanches) : foncés,
+  /// quel que soit le thème de l'appli.
+  static const Color pageLink = Color(0xFF625B71);
+
   /// Jauges des rubriques : le dégradé, de gauche (couleur du ruban le
   /// plus clair, le dernier) à droite (couleur du ruban le plus foncé, le
   /// premier). Voir FramedDesign.tabColor.
@@ -127,7 +136,7 @@ final ThemeData kDarkThemeData = _themeFor(AppTheme.dark);
 ThemeData _themeFor(AppTheme theme) {
   final Color band = AppColors.band(theme);
   final Color accent = AppColors.accent(theme);
-  return ThemeData(
+  final ThemeData base = ThemeData(
     brightness: theme == AppTheme.dark ? Brightness.dark : Brightness.light,
     appBarTheme: AppBarThemeData(
       backgroundColor: band,
@@ -145,6 +154,12 @@ ThemeData _themeFor(AppTheme theme) {
     ),
     bottomAppBarTheme: BottomAppBarThemeData(color: band),
     tooltipTheme: appTooltipTheme(theme), // bulles : fond gris, texte blanc
+  );
+
+  // Thème sombre : liens des textes plus clairs (le clair ne change pas)
+  if (theme != AppTheme.dark) return base;
+  return base.copyWith(
+    colorScheme: base.colorScheme.copyWith(secondary: AppColors.darkLink),
   );
 }
 

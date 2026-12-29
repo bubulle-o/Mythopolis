@@ -246,14 +246,38 @@ class UserGraphism {
         ObjectKind.dictionary => 'dictionaries',
         // (Pas de design pour les calendriers : jamais utilisé)
         ObjectKind.calendar => 'calendars',
+        // (Pareil pour les frises et les scènes)
+        ObjectKind.timeline => 'timelines',
+        ObjectKind.scene => 'scenes',
       };
+
+  /// Les dessins de pins servent aussi d'icône aux évènements des calendriers
+  /// et aux scènes (colonne « icon » de ces tables).
+  static const List<String> _tablesWithPinIcon = ['calendarEvents', 'scenes'];
 
   /// Nombre d'objets qui utilisent le design.
   static Future<int> countDesignUses(ObjectKind kind, String design) async {
     final db = await DatabaseHelper().database;
-    final rows = await db.rawQuery(
-        'SELECT COUNT(*) AS n FROM ${_table(kind)} WHERE iconDesign = ?', [design]);
-    return rows.first['n'] as int;
+    int count = 0;
+    for (final (String table, String column) in [
+      (_table(kind), 'iconDesign'),
+      if (kind == ObjectKind.pin)
+        for (final String table in _tablesWithPinIcon) (table, 'icon'),
+    ]) {
+      final rows =
+          await db.rawQuery('SELECT COUNT(*) AS n FROM $table WHERE $column = ?', [design]);
+      count += rows.first['n'] as int;
+    }
+    return count;
+  }
+
+  /// Le dessin de pin [design] change de nom, ou n'existe plus ([newName]
+  /// null) : les évènements et les scènes qui l'ont pour icône suivent.
+  static Future<void> _changePinIcon(String design, String? newName) async {
+    final db = await DatabaseHelper().database;
+    for (final String table in _tablesWithPinIcon) {
+      await db.update(table, {'icon': newName}, where: 'icon = ?', whereArgs: [design]);
+    }
   }
 
   /// Les images d'un design de l'utilisateur : couches numérotées, ou
@@ -300,6 +324,7 @@ class UserGraphism {
     await db.rawUpdate(
         'UPDATE ${_table(kind)} SET iconDesign = NULL, iconColors = NULL WHERE iconDesign = ?',
         [design]);
+    if (kind == ObjectKind.pin) await _changePinIcon(design, null);
     await _reloadIcons();
   }
 
@@ -342,6 +367,7 @@ class UserGraphism {
     final db = await DatabaseHelper().database;
     await db.rawUpdate('UPDATE ${_table(kind)} SET iconDesign = ? WHERE iconDesign = ?',
         [newName, oldName]);
+    if (kind == ObjectKind.pin) await _changePinIcon(oldName, newName);
     await _reloadIcons();
   }
 

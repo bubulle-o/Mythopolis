@@ -15,6 +15,7 @@ import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -43,7 +44,7 @@ class MapService {
   /// ID unique incrémental : "map_00001", "pin_00001"…
   Future<String> _generateId(String table, String prefix) async {
     final db = await DatabaseHelper().database;
-    final String? lastId = (await db.rawQuery('SELECT MAX(id) AS last FROM $table'))
+    final String? lastId = (await db.rawQuery('SELECT MAX(id) AS last FROM $table $notTutorial'))
         .first['last'] as String?;
     final int next = lastId == null ? 1 : int.parse(lastId.substring(prefix.length)) + 1;
     return prefix + next.toString().padLeft(5, '0');
@@ -185,7 +186,7 @@ class MapService {
     await db.transaction((txn) async {
       await txn.insert('maps', copy.toMap());
       // IDs des pins : calculés ici (dans la transaction) et incrémentés
-      final String? lastPin = (await txn.rawQuery('SELECT MAX(id) AS last FROM pins'))
+      final String? lastPin = (await txn.rawQuery('SELECT MAX(id) AS last FROM pins $notTutorial'))
           .first['last'] as String?;
       int next = lastPin == null ? 1 : int.parse(lastPin.substring(_pinPrefix.length)) + 1;
       for (final MapPin pin in pins) {
