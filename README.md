@@ -56,9 +56,26 @@ Le nom vient du grec *mythos* (récit) et *polis* (cité).
 
 Quatre onglets en ruban, à gauche : **Dossiers**, **Dictionnaires**, **Chronologie** (calendriers puis frises) et **Templates** (rubriques puis fiches).
 
+### Favoris
+
+L'onglet « Dossiers » de l'accueil commence toujours par **Favoris**, une étoile qui s'ouvre comme un dossier (mêmes onglets, même recherche). On ne peut ni la renommer, ni la déplacer, ni la supprimer.
+
+- **Ajouter ou retirer** : clic droit sur un dossier, une note, une fiche, une rubrique, une carte ou une scène, puis **Favoris**. L'étoile est pleine si l'objet est en favori, vide sinon.
+- L'objet reste rangé dans son dossier : c'est le même objet, pas une copie. Le **supprimer** depuis les favoris le supprime donc vraiment.
+- Pas de bouton **+** dans les favoris.
+- Une copie (Dupliquer) ou un objet importé n'est pas en favori.
+
 ### Dossier
 
 Cinq onglets : **Tout**, **Dossiers**, **Notes**, **Rubriques & Fiches** et **Cartes & Scènes**.
+
+Sous le titre, un petit chemin montre où le dossier est rangé (« 🏠 › Monde › Personnages »). Un clic sur un nom ouvre ce dossier, un clic sur la maison ramène à l'accueil.
+
+### Fenêtre
+
+L'appli se rouvre avec la taille et la place qu'elle avait à la fermeture (agrandie si elle l'était). Au tout premier démarrage, elle s'ouvre agrandie.
+
+Une petite fenêtre où l'on écrit (nouvel objet, renommer, participant, étiquette…) ne se ferme pas en cliquant à côté : il faut « Annuler » ou valider.
 
 ### Boutons ronds, en bas à droite
 
@@ -73,20 +90,34 @@ Cinq onglets : **Tout**, **Dossiers**, **Notes**, **Rubriques & Fiches** et **Ca
 
 | Geste | Dossiers, notes, fiches, rubriques, cartes, scènes | Dictionnaires, calendriers, frises | Templates |
 |---|---|---|---|
-| Clic | Étiquettes et « Cité par » | | Ouvre l'éditeur |
-| Double clic | Ouvre l'objet | Ouvre l'objet | |
+| Clic | Étiquettes et « Cité par » | Menu des actions | Menu des actions |
+| Double clic | Ouvre l'objet | Ouvre l'objet | Ouvre l'éditeur |
 | Clic droit | Menu des actions | Menu des actions | Menu des actions |
 
-Le menu des actions contient, selon l'objet : couleurs et design de l'icône, Renommer, Déplacer, Dupliquer, Supprimer, Exporter.
+Un mot du dictionnaire trouvé par la recherche n'a pas de menu : un clic montre sa définition.
+
+**Sélectionner plusieurs objets** (dans les dossiers, et dans l'onglet « Dossiers » de l'accueil) : **Ctrl + clic**. Ensuite, un simple clic ajoute ou retire un objet. Une barre en bas permet de tout déplacer, ou de tout supprimer avec une seule confirmation. Échap, un clic droit, un autre onglet ou une autre recherche annulent la sélection.
+
+Le menu des actions contient, selon l'objet : couleurs et design de l'icône, Favoris, Renommer, Déplacer, Dupliquer, Supprimer, Exporter. « Renommer » propose le nom actuel, déjà sélectionné.
 
 Un objet existant s'ouvre en **lecture** ; un objet tout juste créé s'ouvre directement en **édition**. Un bouton permet de passer de l'un à l'autre.
+
+### Dupliquer
+
+La copie s'appelle « nom (copie) » et reste au même endroit. Les images ne prennent pas de place en plus : la copie utilise les mêmes fichiers.
+
+- **Dossier** : tout son contenu est copié. Les liens entre les objets copiés mènent aux copies ; les liens vers le reste de l'appli ne changent pas. Comme pour une scène dupliquée seule, les scènes copiées n'ont ni temps ni positions.
+- **Dictionnaire** : avec tous ses mots.
+- **Calendrier** : avec tous ses réglages. S'il a des évènements ou des naissances, l'appli demande s'il faut les copier aussi. Les frises, les dates des scènes et les calendriers associés restent sur l'original.
 
 ### Tutoriel
 
 Au premier démarrage, l'appli crée un dossier **Tutoriel** : des notes, une carte, une fiche, une rubrique et des scènes, qui expliquent chacune leur fonctionnement. Il se lit sans passer en édition : des captures de l'appli (`lib/graphism/tutorial/`) montrent les écrans d'édition. Leur dictionnaire, leur calendrier, leur frise et leurs templates sont dans les onglets de l'accueil.
 
 - **Paramètres → Afficher le tutoriel** le montre ou le masque à l'accueil et dans la recherche.
-- Pour l'instant, il se modifie comme le reste. Il n'est écrit qu'une fois : l'appli ne le recrée que s'il n'en reste aucun objet.
+- Il est en lecture seule : on ne peut ni le modifier, ni le supprimer, ni rien ajouter ou déplacer dans ses dossiers. Clic droit : **Dupliquer vers…** en range une copie, modifiable, dans un de tes dossiers.
+- Ses templates, son calendrier, sa frise et ses mots peuvent servir à tes propres créations. Tutoriel masqué : ils ne sont plus proposés.
+- Il n'est écrit qu'une fois, au premier démarrage.
 - Son contenu de départ est dans `lib/graphism/tutorial/` : `tutoriel.json` (une copie du tutoriel corrigé dans l'appli) et ses images. [tutorial_service.dart](lib/services/tutorial_service.dart) l'écrit dans la base.
 
 ---
@@ -96,7 +127,7 @@ Au premier démarrage, l'appli crée un dossier **Tutoriel** : des notes, une ca
 ### Dossiers
 
 - Un dossier peut contenir des dossiers, des notes, des fiches, des rubriques et des cartes.
-- Il peut être déplacé dans un autre dossier ou à l'accueil (« Bureau »), mais pas dans lui-même.
+- Il peut être déplacé dans un autre dossier ou à l'accueil (« Accueil »), mais pas dans lui-même.
 - **Supprimer un dossier supprime tout son contenu**, après confirmation.
 
 ### Notes
@@ -104,7 +135,7 @@ Au premier démarrage, l'appli crée un dossier **Tutoriel** : des notes, une ca
 - Texte mis en forme avec la barre d'outils complète (voir [Barre d'outils de texte](#barre-doutils-de-texte)).
 - **Images** dans le texte : recadrées à l'insertion, redimensionnables en tirant un coin.
 - **Bannière** en haut de la note, au format 8:1 : ajouter, recadrer, supprimer.
-- **Sauvegarde automatique** une seconde après la dernière modification, et en quittant l'éditeur. Si elle échoue en quittant (ou en passant en lecture, ou en fermant l'appli), l'appli propose de réessayer, de rester ou de quitter sans enregistrer. Pareil pour les scènes.
+- **Sauvegarde automatique** une seconde après la dernière modification, et en quittant l'éditeur. Si elle échoue en quittant (ou en passant en lecture, ou en fermant l'appli), l'appli propose de réessayer, de rester ou de quitter sans enregistrer. Pareil pour les scènes et les fiches.
 
 ### Templates de fiche et fiches
 
@@ -128,14 +159,14 @@ La barre d'outils de l'éditeur permet d'ajouter :
 | **Jauge** | Jusqu'à 20 icônes pleines ou vides, en ligne, sur plusieurs lignes ou en cercle, avec couleurs réglables. |
 | **Menu déroulant** | Liste de choix, chacun avec un texte et/ou une image. |
 
-La barre donne aussi accès à l'**image de fond** (recadrage, rotation) et au **panneau des pages** (ajouter, dupliquer, supprimer, réordonner).
+La barre donne aussi accès à l'**image de fond** (recadrage, rotation) et au **panneau des pages** (ajouter, dupliquer, supprimer, réordonner). Supprimer une page ou une zone demande confirmation.
 
 Les zones se déplacent, se redimensionnent, se dupliquent et changent de niveau par clic droit. L'ordre se règle entre zones de même type ; d'arrière en avant, l'empilement est : photos, textes, jauges, menus déroulants.
 
 #### Remplir une fiche
 
 - Une nouvelle fiche reçoit une copie de la **première page** de sa template. Les autres pages s'ajoutent une par une, dans leur version actuelle.
-- **Texte** : on clique dans la zone et on écrit. Une zone vidée retrouve son texte d'exemple.
+- **Texte** : on clique dans la zone et on écrit. Une zone vidée retrouve son texte d'exemple. Le texte est enregistré à chaque lettre.
 - **Photo** : clic pour la choisir et la recadrer, clic droit pour la changer ou la retirer.
 - **Jauge** : clic sur une icône pour choisir la valeur, double clic pour revenir à 0, clic droit pour le nombre d'icônes visibles et les couleurs.
 - **Menu déroulant** : clic pour choisir ; « — » vide la zone.
@@ -167,8 +198,8 @@ Tout se réorganise par glisser-déposer avec les poignées ≡.
 
 #### Remplir une rubrique
 
-- Tout est enregistré pendant la saisie.
-- Chaque rubrique a ses propres lignes de tableau : ajout, suppression et réorganisation.
+- Tout est enregistré pendant la saisie, et en quittant. En cas d'échec, l'appli pose la même question que pour les notes.
+- Chaque rubrique a ses propres lignes de tableau : ajout, suppression (avec confirmation si la ligne est remplie) et réorganisation.
 - En **lecture**, les champs, lignes, catégories et onglets vides sont masqués. Une jauge reste toujours visible.
 - Un clic sur le titre d'une catégorie la replie.
 - Une modification de la template qui effacerait des valeurs déjà remplies demande en général confirmation.
@@ -177,12 +208,16 @@ Tout se réorganise par glisser-déposer avec les poignées ≡.
 
 - Une carte est une image, affichée avec zoom et déplacement.
 - **Édition** : ajouter une épingle puis cliquer sur la carte, la déplacer en la glissant, changer son texte ou son apparence (design, couleurs, taille), la supprimer, ou changer l'image de la carte. Les épingles gardent alors leur position relative.
-- **Lecture** : le survol d'une épingle montre son nom, un clic ouvre une bulle avec son texte et ses liens.
+- **Lecture** : le survol d'une épingle montre son nom, un clic ouvre une bulle avec son texte et ses liens. Un clic droit ouvre le même menu qu'en édition (texte, apparence, supprimer).
 
 ### Dictionnaires
 
 - Les mots sont classés de A à Z sous des lettrines, comme dans un vrai dictionnaire.
 - Une entrée contient un **mot** et une **définition**, plus, si on le souhaite, une prononciation, un type et un genre.
+- Un mot peut avoir **plusieurs définitions**, chacune avec sa prononciation, son type et son genre. Il n'apparaît alors qu'une fois, avec ses définitions numérotées dessous (1., 2.).
+- Pour ajouter une définition : clic droit sur le mot, ou bouton **+** avec un mot qui existe déjà (l'appli demande confirmation).
+- Dans la recherche et au moment de citer un mot, chaque définition a sa ligne, avec un numéro en indice (elfe₁, elfe₂). Il n'est pas écrit dans les textes ; un clic sur le mot cité montre la définition choisie.
+- Changer le mot lui-même le change pour toutes ses définitions.
 - Une barre de recherche est disponible dans chaque dictionnaire.
 - Un mot peut être cité dans n'importe quel texte qui accepte les liens : il est suivi du repère **✦**. En lecture, un clic affiche sa définition.
 - Supprimer un mot transforme ses citations en texte simple.
@@ -321,12 +356,14 @@ Un **participant** est un nom écrit dans l'encadré. En lecture, un clic sur so
 La même barre sert partout, avec plus ou moins de boutons selon l'endroit :
 
 - annuler et rétablir ;
-- 12 polices, taille, titres ;
+- 11 polices, taille, titres ;
 - gras, italique, souligné, barré, indice, exposant, code ;
 - couleur du texte (y compris doré et marbres) et couleur de fond ;
 - alignement, listes, cases à cocher, citation, retrait ;
 - lien web, lien interne, mot du dictionnaire (sauf dans les templates de fiche) ;
 - image, recherche dans le texte et bannière (notes et scènes seulement).
+
+Les images dans un texte n'existent que dans les notes et les scènes : un passage qui en contient, collé ailleurs, y arrive sans ses images.
 
 ### Liens internes
 
@@ -336,21 +373,43 @@ Quand la cible est supprimée, le lien est retiré et le texte reste.
 
 ### Cité par
 
-Le menu du clic gauche liste les notes, fiches, rubriques, cartes et scènes dont le texte contient un lien vers l'objet. Il liste aussi les scènes dont l'objet est la note liée ou le lieu, ou est lié à un participant.
+Le menu du clic gauche liste les notes, fiches, rubriques, cartes, scènes, évènements et mots du dictionnaire dont le texte contient un lien vers l'objet. Il liste aussi :
+
+- les scènes dont l'objet est la note liée ou le lieu, ou est lié à un participant ;
+- les évènements dont l'objet est le lieu, un participant, un lien ou la personne née.
+
+Un clic sur un évènement ouvre son calendrier au bon mois ; un clic sur un mot montre sa définition.
 
 ### Étiquettes
 
-Des étiquettes colorées peuvent être posées sur les dossiers, notes, fiches, rubriques, cartes et scènes. On les crée dans **Paramètres → Gestion des designs → Étiquettes**, puis on les ajoute depuis le menu du clic gauche.
+Des étiquettes colorées peuvent être posées sur les dossiers, notes, fiches, rubriques, cartes et scènes. On les ajoute depuis le menu du clic gauche, où l'on peut aussi en créer une nouvelle : elle est aussitôt posée sur l'objet. Deux étiquettes peuvent avoir le même nom si leurs couleurs sont différentes. On les modifie et on les supprime dans **Paramètres → Gestion des designs → Étiquettes**.
 
 ### Recherche
 
-- Elle ignore les majuscules et les accents, et porte sur les **noms** et les **étiquettes**, pas sur le contenu des textes.
-- Depuis l'accueil, elle couvre toute l'appli (dossiers, notes, fiches, rubriques, cartes, scènes, dictionnaires et leurs mots, calendriers, frises) et montre le chemin de chaque résultat. Les templates n'en font pas partie.
-- Dans un dossier, elle filtre son contenu.
+- Elle ignore les majuscules et les accents. Les résultats sont en trois parties : trouvés par leur **nom**, puis par une **étiquette**, puis **dans les textes** (à partir de 2 lettres), avec un extrait où le mot trouvé est en couleur.
+- Les textes : notes, scènes (texte, résumé, lieu, participants, lignes ajoutées), zones de texte et menus des fiches, champs de texte et menus des rubriques, épingles des cartes, définitions des mots, évènements (description, lieu, participants). Les textes fixes et les textes d'exemple des fiches ne comptent pas.
+- Depuis l'accueil, elle couvre toute l'appli (dossiers, notes, fiches, rubriques, cartes, scènes, dictionnaires et leurs mots, calendriers et leurs évènements, frises, templates) et montre où chaque résultat est rangé. Les résultats sont les mêmes dans les quatre onglets. Un clic sur un évènement ouvre son calendrier au bon mois.
+- Dans un dossier, elle filtre ce qu'il contient directement.
+- Les fenêtres où l'on choisit un objet (lien, lieu, participant, note liée…) et « Déplacer vers… » ont aussi une barre de recherche, qui montre où chaque résultat est rangé.
 
 ### Export et import
 
-Un objet s'exporte dans un fichier **`.mytho`**, qui contient ses données et ses images. Un dossier est exporté avec tout son contenu.
+**Exporter** (clic droit) fabrique un fichier **`.mytho`**, à importer dans Mythopolis. Une fiche, une note, une carte et une frise peuvent aussi devenir un fichier à imprimer ou à envoyer : une petite fenêtre demande lequel.
+
+| Objet | Fichier | Contenu |
+|---|---|---|
+| Fiche | PDF | Une page par page de la fiche, comme en lecture |
+| Note | PDF | Pages A4 blanches : bannière, nom, puis le texte, coupé entre deux lignes |
+| Carte | JPEG | L'image avec ses épingles, sans leur texte |
+| Frise | JPEG | Toute la frise en une seule image, sur fond blanc, avec un espacement régulier |
+| Calendrier | JPEG | Ses frises cochées, ensemble sur une seule image, avec leur légende (proposé seulement s'il en a) |
+
+- Les pages d'un PDF sont des images : leur texte ne se copie pas.
+- Sur ce fond blanc, un texte de note blanc ou très clair devient noir (sauf s'il est surligné), et une frise blanche devient grise.
+- Les scènes « À placer » ne sont pas sur l'image de la frise.
+- Un texte plus long que sa zone dans une fiche est coupé, comme à l'écran sans défiler.
+
+Un fichier `.mytho` contient les données de l'objet et ses images. Un dossier est exporté avec tout son contenu.
 
 - Un dossier ou une scène emporte les frises de ses scènes, leur calendrier et les calendriers associés dont leurs dates ont besoin. Une frise emporte toutes ses scènes ; un calendrier emporte ses évènements, mais pas ses frises.
 - Les scènes d'une frise rangées hors du dossier exporté ne partent pas ; l'ordre entre les autres est gardé.
@@ -358,7 +417,7 @@ Un objet s'exporte dans un fichier **`.mytho`**, qui contient ses données et se
 - Une frise importée depuis l'accueil demande dans quel dossier ranger ses scènes.
 - L'export embarque aussi ce dont l'objet a besoin : designs, jauges et formes personnalisés, templates de rubrique, dictionnaires des mots cités.
 - Un nom déjà pris devient « Nom 2 ».
-- Un dictionnaire cité est fusionné avec celui qui porte le même nom ; une template de rubrique identique est réutilisée.
+- Un dictionnaire cité est fusionné avec celui qui porte le même nom (si un mot a plusieurs définitions, seules celles qui sont identiques sont réutilisées) ; une template de rubrique identique est réutilisée.
 - Une rubrique emporte aussi le calendrier de ses champs Date.
 - Une fiche importée n'est plus reliée à sa template.
 - Les liens vers des objets absents du fichier deviennent du texte simple.
@@ -368,8 +427,8 @@ Un objet s'exporte dans un fichier **`.mytho`**, qui contient ses données et se
 
 ## 5. Paramètres et personnalisation
 
-- **Tri**, commun à toute l'appli : par catégorie, alphabétique ou dernière modification.
-- **Restaurer une copie** : revenir à une copie de la base, choisie par sa date (voir [Protection des données](#protection-des-données)).
+- **Tri**, commun à toute l'appli : par catégorie, alphabétique ou dernière modification. Les nombres sont dans le bon ordre : « Chapitre 2 » passe avant « Chapitre 10 ».
+- **Restaurer une copie** : revenir à une copie de la base, choisie par sa date, ou supprimer les copies inutiles (voir [Protection des données](#protection-des-données)).
 - **Gestion des designs** : créer, renommer ou supprimer ses propres images.
 
 | Élément | Ce qu'on peut créer |
@@ -388,15 +447,23 @@ Chaque couche coloriable d'une icône accepte une couleur unie, du doré, du mar
 
 | Geste | Effet | Où |
 |---|---|---|
+| Ctrl + F | Ouvrir la recherche | Accueil, dossiers, dictionnaires |
+| Ctrl + N | Bouton **+** | Accueil, dossiers, dictionnaires |
+| Ctrl + E | Lecture ↔ édition | Notes, fiches, rubriques, cartes, scènes |
+| Échap | Annuler la sélection, sinon fermer la recherche | Accueil, dossiers, dictionnaires (recherche seulement) |
+| Ctrl + clic | Sélectionner plusieurs objets | Dossiers, onglet « Dossiers » de l'accueil |
 | Ctrl + molette | Zoom vers la souris | Fiches, templates de fiche, cartes, frises |
 | Molette / Maj + molette | Défilement vertical / horizontal | Fiches, templates de fiche, cartes |
 | Molette / Maj + molette | Écarter les scènes (graduations plus fines) / défilement horizontal | Frises |
 | Clic molette maintenu | Déplacer la vue | Fiches, templates de fiche, cartes |
+| Glisser avec le clic gauche | Déplacer la vue (carte zoomée, à côté des épingles) | Cartes |
 | Ctrl + D | Dupliquer la zone sélectionnée | Templates de fiche |
 | Suppr | Supprimer la zone sélectionnée | Templates de fiche |
 | Double clic sur une zone | Modifier le texte, la taille des icônes ou les options | Templates de fiche |
 | Glisser une icône de texte | Poser la zone à l'endroit voulu | Templates de fiche |
 | Ctrl + Z | Annuler | Éditeurs de texte |
+
+Ctrl + F, Ctrl + N, Ctrl + E et Échap (pour la recherche) sont aussi écrits dans l'infobulle de leur bouton. Ils ne marchent pas à travers une fenêtre ouverte.
 
 ---
 
@@ -408,10 +475,32 @@ Il faut le SDK Flutter (Dart 3.12.2 ou plus récent) et les outils C++ de Visual
 flutter pub get               # installe les dépendances
 flutter run -d windows        # lance l'appli
 flutter analyze               # vérifie le code
+flutter test                  # lance les tests automatiques (environ 30 secondes)
 flutter build windows         # fabrique la version finale
 ```
 
-La version finale est créée dans `build/windows/x64/runner/Release/`.
+La version finale est créée dans `build/windows/x64/runner/Release/`. Elle contient les fichiers Microsoft Visual C++ dont l'appli a besoin : il n'y a rien d'autre à installer.
+
+**Installateur** (pour donner l'appli) : après `flutter build windows`, ouvrir [mythopolis.iss](windows/installer/mythopolis.iss) avec [Inno Setup](https://jrsoftware.org/isinfo.php) et le compiler. L'installateur est créé dans `build/installer/`. Pour une mise à jour, augmenter d'abord `version` dans `pubspec.yaml` ; les données de l'utilisateur sont gardées.
+
+L'appli ne peut être ouverte qu'une fois : la relancer remet sa fenêtre au premier plan (voir [main.cpp](windows/runner/main.cpp)). Il faut donc fermer la version installée avant `flutter run`, et inversement.
+
+### Tests automatiques
+
+Les tests utilisent un dossier provisoire, jamais les vraies données ; l'appli peut rester ouverte.
+
+| Fichier de `test/` | Ce qu'il vérifie |
+|---|---|
+| `home_test.dart` | Accueil, dossiers, favoris, renommer, sélectionner, supprimer |
+| `export_test.dart` | Création du tutoriel, fichiers `.mytho`, PDF et JPEG |
+| `backup_test.dart` | Sauvegardes, restauration, ménage des images |
+| `image_test.dart` | Poids des images enregistrées, photos découpées dans leur forme |
+| `duplicate_test.dart` | « Dupliquer » : dossiers, dictionnaires, calendriers |
+| `text_test.dart` | Recherche, tri des noms, collage, enregistrement des textes, messages d'erreur |
+| `calendar_test.dart` | Calculs de dates |
+| `shortcuts_test.dart` | Raccourcis clavier |
+| `data_move_test.dart` | Passage de l'ancien dossier de données au nouveau |
+| `test_tools.dart` | Outils communs (pas un test) |
 
 ### Dépendances principales
 
@@ -455,6 +544,7 @@ lib/
 ├── utils/           Calculs de dates, tri, liens, images, thème, catalogues
 └── graphism/        Images de l'appli
 assets/fonts/        Polices
+test/                Tests automatiques
 ```
 
 ### Fichiers à connaître
@@ -466,6 +556,7 @@ assets/fonts/        Polices
 | [quill_toolbar_editor.dart](lib/screens/widgets/quill_toolbar_editor.dart) | Barres d'outils de texte |
 | [framed_page.dart](lib/screens/widgets/framed_page.dart) | Cadre commun à l'accueil et aux dossiers |
 | [object_actions.dart](lib/screens/widgets/object_actions.dart) | Actions du clic droit |
+| [print_export.dart](lib/screens/widgets/print_export.dart) | Export en PDF et en image |
 | [calendar_math.dart](lib/utils/calendar_math.dart) | Calculs de dates |
 | [internal_links.dart](lib/utils/internal_links.dart) | Ouverture des liens |
 | [icon_catalog.dart](lib/utils/icon_catalog.dart) | Détection des designs d'icônes d'après le nom des images |
@@ -477,11 +568,13 @@ assets/fonts/        Polices
 
 ### Emplacement
 
-Sous Windows, tout est dans `%APPDATA%\com.example\mythopolis\` :
+Sous Windows, tout est dans `%APPDATA%\Mythopolis\mythopolis\`. Ce nom vient de `CompanyName` et `ProductName`, dans [Runner.rc](windows/runner/Runner.rc) : les changer ferait repartir l'appli d'un dossier vide.
+
+Avant le 30/12/2026, c'était `%APPDATA%\com.example\mythopolis\`. Au premier lancement, l'appli copie cet ancien dossier dans le nouveau, sans y toucher (voir [data_move.dart](lib/services/data_move.dart)).
 
 ```
 database.db          Base de données
-backups/             Copies de la base : une par jour d'utilisation, sur 10 jours
+backups/             Copies de la base : une par jour d'utilisation, sur 4 jours
 database_abimee_….db, database_avant_restauration_….db   Anciennes bases mises de côté
 backgrounds/         Fonds de page
 photos/              Photos des fiches et des rubriques
@@ -494,14 +587,14 @@ shared_preferences.json   Réglages mémorisés (tri, thème)
 
 ### Base de données
 
-- Le schéma est en **version 60**. Pour le modifier : augmenter `_schemaVersion` et ajouter l'étape correspondante dans `_migrate`.
+- Le schéma est en **version 61**. Pour le modifier : augmenter `_schemaVersion` et ajouter l'étape correspondante dans `_migrate`.
 - Les identifiants indiquent le type d'objet : `folder_00001`, `note_00012`, `word_00003`… Ceux du tutoriel contiennent `_tuto_` : `note_tuto_000001`.
 - Les textes mis en forme sont enregistrés en **Delta JSON**, le format de Quill. Un lien interne y est écrit `https://note_00012`.
 - Les positions des zones et des pins sont des **fractions** (0 à 1) de la page ou de l'image : elles restent justes à toutes les tailles d'affichage.
 
 | Domaine | Tables |
 |---|---|
-| Rangement | `folders`, `tags`, `objectTags` |
+| Rangement | `folders`, `tags`, `objectTags`, `favorites` |
 | Notes | `notes` |
 | Fiches | `templates`, `sheets`, `pages`, `textZones`, `photoZones`, `ratingZones`, `ratings`, `choiceZones`, `zoneChoices` |
 | Rubriques | `rubricTemplates`, `rubricTabs`, `rubricCategories`, `rubricGrids`, `rubricFields`, `rubricChoices`, `rubrics`, `rubricRows`, `rubricValues` |
@@ -514,13 +607,17 @@ shared_preferences.json   Réglages mémorisés (tri, thème)
 
 Les images choisies sont copiées dans le dossier de l'appli : le fichier d'origine peut ensuite être déplacé ou supprimé. Pour les images partagées (fonds, photos, bannières, images de notes, cartes), le nom du fichier est l'empreinte de son contenu ; une même image n'est donc enregistrée qu'une fois.
 
+Elles sont allégées à ce moment-là : JPEG de qualité 90 (PNG si l'image a de la transparence), et taille limitée. L'image d'origine d'une bannière, gardée pour la recadrer, est réduite à 4096 px de côté (sauf si elle est déjà plus légère telle quelle) ; les images des designs, jauges et formes le sont à 1280 px. Les photos des fiches et des rubriques sont enregistrées en rectangle : leur forme est découpée à l'affichage ([photo_in_shape.dart](lib/screens/widgets/photo_in_shape.dart)).
+
 ### Protection des données
 
 - **Au démarrage**, l'appli vérifie la base, en fait une copie, puis supprime les images devenues inutiles et les liens morts.
-- **Copies** : une par jour d'utilisation (celle du dernier lancement de ce jour), pour les 10 derniers jours.
-- **Si la base est abîmée**, un écran de secours propose de repartir de la dernière copie ou d'une base vide. La base abîmée est renommée, jamais supprimée.
+- **Copies** : une par jour d'utilisation (celle du dernier lancement de ce jour), pour les 4 derniers jours.
+- **Images supprimées** : une image reste sur le disque tant qu'une copie en a besoin. Restaurer cette copie la fait donc revenir. Un design supprimé, lui, ne revient pas.
+- **Si la base est abîmée**, un écran de secours propose de repartir de la dernière copie ou d'une base vide. La base abîmée est renommée, jamais supprimée toute seule.
 - **Paramètres → Restaurer une copie** revient à une copie au choix. La base actuelle est d'abord mise de côté ; elle apparaît ensuite dans la liste (« Avant une restauration »), pour pouvoir y revenir.
-- **Tant qu'une base est de côté** (`database_abimee_…` ou `database_avant_restauration_…`), l'appli n'efface plus aucune image, car cette base peut en avoir besoin. Pour que le ménage des images reprenne, supprimer ces fichiers à la main, appli fermée.
+- **Tant qu'une base est de côté** (`database_abimee_…` ou `database_avant_restauration_…`), l'appli n'efface plus aucune image, car cette base peut en avoir besoin. La supprimer (ligne suivante) fait reprendre le ménage.
+- **Supprimer une copie** : la poubelle de chaque ligne de « Restaurer une copie », bases mises de côté comprises. Les images qui ne servaient plus qu'à elle partent aussitôt (celles ajoutées depuis l'ouverture de l'appli, au lancement suivant).
 - Les copies contiennent seulement la base, **pas les images**, et sont sur le même ordinateur. Pour une sauvegarde complète, il faut copier tout le dossier de l'appli.
 
 ---
@@ -531,4 +628,4 @@ Les images choisies sont copiées dans le dossier de l'appli : le fichier d'orig
 - **Thème sombre uniquement** : le thème clair est désactivé (`SettingsProvider.themeLocked`).
 - **Compte** : la section des paramètres est affichée, mais inactive.
 - **Synchronisation** : aucune ; le passage d'un ordinateur à l'autre se fait par fichiers `.mytho`.
-- **Tests** : pas de tests automatiques.
+- **Tests** : les tests automatiques couvrent l'essentiel, pas tous les écrans (fiches, templates, cartes et scènes se vérifient à la main).

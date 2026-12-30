@@ -8,6 +8,7 @@ import 'package:mythopolis/screens/widgets/image_not_found.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/rubric_template_dialogs.dart' show showChoiceDialog;
 import 'package:mythopolis/services/choice_zone_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
 import 'package:provider/provider.dart';
 
 
@@ -44,8 +45,7 @@ class _ChoiceZoneOptionsDialogState extends State<ChoiceZoneOptionsDialog> {
     try {
       await action();
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) showErrorMessage(context, e);
     }
   }
 

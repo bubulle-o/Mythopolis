@@ -13,9 +13,9 @@ import 'package:mythopolis/providers/rubric_provider.dart';
 import 'package:mythopolis/providers/scene_provider.dart';
 import 'package:mythopolis/providers/text_zone_provider.dart';
 import 'package:mythopolis/services/storage_maintenance.dart';
+import 'package:mythopolis/services/data_move.dart';
 import 'package:mythopolis/services/database_backup.dart';
 import 'package:mythopolis/services/tutorial_service.dart';
-import 'package:mythopolis/services/user_graphism.dart';
 import 'package:mythopolis/screens/database_recovery_screen.dart';
 import 'package:mythopolis/utils/app_restart.dart';
 import 'package:mythopolis/utils/enum.dart';
@@ -44,6 +44,9 @@ Future<void> main() async {
   databaseFactory = databaseFactoryFfi;
   restartApp = _startApp; // pour « Restaurer une copie » (Paramètres)
 
+  // Données encore dans l'ancien dossier « com.example » : copiées
+  await DataMove.run();
+
   // Base de données : ouverte et vérifiée AVANT tout le reste
   final String? dbError = await DatabaseBackup.check();
   if (dbError != null) {
@@ -70,14 +73,6 @@ Future<void> _startApp({bool makeBackup = false}) async {
   // s'ouvre directement avec le bon thème
   final SettingsProvider settings = SettingsProvider();
   await settings.load();
-
-  // Une seule fois : les designs perso des cartes passent aux rubriques
-  // (les cartes n'ont plus de designs), AVANT de lister les designs
-  try {
-    await UserGraphism.moveMapDesignsToRubrics();
-  } catch (_) {
-    // (Un fichier bloqué : on réessaiera au prochain démarrage)
-  }
 
   // Liste des designs d'icônes disponibles (d'après les noms des images)
   await IconCatalog.load();
@@ -119,7 +114,7 @@ Future<void> _startApp({bool makeBackup = false}) async {
   );
 
   // L'appli est affichée. Ensuite, en arrière-plan (sans faire attendre) :
-  // 1. la copie de secours de la base (une par jour, sur 10 jours),
+  // 1. la copie de secours de la base (une par jour, sur 4 jours),
   //    AVANT le ménage, pour copier la base telle qu'elle était ;
   // 2. le ménage des fichiers (doublons, inutilisés : voir StorageMaintenance).
   () async {

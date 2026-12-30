@@ -1,4 +1,6 @@
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/dictionary_service.dart';
+import 'package:mythopolis/utils/sorting.dart';
 
 /// Un objet qui cite un autre objet (rétrolien) : son ID, son nom, et
 /// son type écrit en clair (« Note », « Fiche », « Carte »).
@@ -18,7 +20,11 @@ typedef Backlink = ({String id, String name, String kind});
 /// - un champ d'une rubrique → « Rubrique : nom » ;
 /// - la bulle d'un pin → « Carte : nom » ;
 /// - le texte d'une scène → « Scène : nom » (une scène cite aussi sa note
-///   liée, son lieu et les liens de ses participants).
+///   liée, son lieu et les liens de ses participants) ;
+/// - la description d'un évènement de calendrier → « Évènement : nom » (il
+///   cite aussi son lieu, ses participants, ses liens et, pour une
+///   naissance, la fiche de la personne) ;
+/// - la définition d'un mot du dictionnaire → « Mot : elfe ».
 /// (Les templates ne comptent pas : ce ne sont pas des objets rangés.)
 class BacklinkService {
 
@@ -27,8 +33,9 @@ class BacklinkService {
   BacklinkService._internal();
 
   /// Les objets qui citent l'objet [id] : notes, puis fiches, puis
-  /// rubriques, cartes, puis scènes, chaque groupe de A à Z. L'objet lui-même n'est jamais dans
-  /// la liste (une note qui a un lien vers elle-même).
+  /// rubriques, cartes, scènes, évènements et mots, chaque groupe de A à Z.
+  /// L'objet lui-même n'est jamais dans la liste (une note qui a un lien
+  /// vers elle-même).
   Future<List<Backlink>> citing(String id) async {
     final db = await DatabaseHelper().database;
     // Le morceau de texte cherché, guillemets compris
@@ -41,7 +48,6 @@ class BacklinkService {
     final notes = await db.rawQuery('''
       SELECT id, name FROM notes
       WHERE instr(content, ?) > 0 AND id != ?
-      ORDER BY name COLLATE NOCASE
     ''', [needle, id]);
 
     // ── Fiches : les zones de texte de leurs pages ──
@@ -51,7 +57,6 @@ class BacklinkService {
       JOIN pages ON pages.parentSheet = sheets.id
       JOIN textZones ON textZones.parentPage = pages.id
       WHERE instr(textZones.content, ?) > 0 AND sheets.id != ?
-      ORDER BY sheets.name COLLATE NOCASE
     ''', [needle, id]);
 
     // ── Cartes : les bulles de leurs pins ──
@@ -59,7 +64,6 @@ class BacklinkService {
       SELECT DISTINCT maps.id, maps.name FROM maps
       JOIN pins ON pins.parentMap = maps.id
       WHERE instr(pins.content, ?) > 0 AND maps.id != ?
-      ORDER BY maps.name COLLATE NOCASE
     ''', [needle, id]);
 
     // ── Rubriques : ce qui est écrit dans leurs champs ──
@@ -67,7 +71,6 @@ class BacklinkService {
       SELECT DISTINCT rubrics.id, rubrics.name FROM rubrics
       JOIN rubricValues ON rubricValues.rubricId = rubrics.id
       WHERE instr(rubricValues.value, ?) > 0 AND rubrics.id != ?
-      ORDER BY rubrics.name COLLATE NOCASE
     ''', [needle, id]);
 
     // ── Scènes : leur texte, leur note liée, leur lieu, ou leurs
@@ -79,12 +82,28 @@ class BacklinkService {
           LEFT JOIN sceneParticipantLinks l ON l.participantId = p.id
           WHERE l.objectId = ? OR instr(p.effect, ?) > 0))
         AND id != ?
-      ORDER BY name COLLATE NOCASE
     ''', [needle, id, id, id, needle, id]);
 
-    /// Lignes de la base → rétroliens du type [kind].
+    // ── Évènements : leur description, leur lieu, la personne née, leurs
+    //    participants ou leurs liens ──
+    // (Sans répétition : un ancien évènement, jamais montré, voir
+    // CalendarEventService.getEvents)
+    final events = await db.rawQuery('''
+      SELECT id, name FROM calendarEvents
+      WHERE repeatUnit IS NOT NULL
+        AND (instr(description, ?) > 0 OR placeTarget = ? OR birthTarget = ? OR id IN (
+          SELECT parentEvent FROM calendarEventItems
+          WHERE kind IN ('participant', 'link') AND value = ?))
+    ''', [needle, id, id, id]);
+
+    // ── Mots du dictionnaire : leur définition ──
+    // (Lus par leur service, qui donne le numéro de la définition : « elfe₂ »)
+    final words = (await DictionaryService().getAllWords())
+        .where((word) => word.id != id && word.definition.contains(needle));
+
+    /// Lignes de la base → rétroliens du type [kind], de A à Z.
     List<Backlink> toLinks(List<Map<String, Object?>> rows, String kind) => [
-          for (final row in rows)
+          for (final row in sortRows(rows))
             (id: row['id'] as String, name: row['name'] as String, kind: kind),
         ];
 
@@ -94,6 +113,8 @@ class BacklinkService {
       ...toLinks(rubrics, 'Rubrique'),
       ...toLinks(maps, 'Carte'),
       ...toLinks(scenes, 'Scène'),
+      ...toLinks(events, 'Évènement'),
+      for (final word in words) (id: word.id, name: word.displayName, kind: 'Mot'),
     ];
   }
 }

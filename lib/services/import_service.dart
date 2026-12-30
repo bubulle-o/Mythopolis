@@ -14,6 +14,7 @@ import 'package:mythopolis/services/scene_time_rules.dart';
 import 'package:mythopolis/services/user_graphism.dart';
 import 'package:mythopolis/utils/dictionary_links.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
+import 'package:mythopolis/utils/plain_text.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -79,8 +80,9 @@ class ImportService {
   static const String homeImportFolder = 'Import';
 
   /// Début de l'id et nombre de chiffres de chaque table
-  /// (ex. « folder_00012 », « textZone_00000034 »).
-  static const Map<String, (String, int)> _idFormats = {
+  /// (ex. « folder_00012 », « textZone_00000034 »). Sert aussi à « Dupliquer »
+  /// (voir DuplicateService).
+  static const Map<String, (String, int)> idFormats = {
     'folders': ('folder_', 5),
     'notes': ('note_', 5),
     'sheets': ('sheet_', 5),
@@ -301,10 +303,10 @@ class ImportService {
     }
 
     // ── 1. Nouveaux ids ──
-    for (final MapEntry<String, (String, int)> format in _idFormats.entries) {
+    for (final MapEntry<String, (String, int)> format in idFormats.entries) {
       final List<Map<String, Object?>> rows = tables[format.key] ?? [];
       if (rows.isEmpty) continue;
-      int next = await _nextNumber(db, format.key, format.value.$1);
+      int next = await nextNumber(db, format.key, format.value.$1);
       for (final row in rows) {
         _newIds[row['id'] as String] =
             format.value.$1 + (next++).toString().padLeft(format.value.$2, '0');
@@ -580,7 +582,8 @@ class ImportService {
   /// - un dictionnaire d'ici porte le même nom (majuscules ignorées) → il
   ///   est réutilisé : celui du fichier n'est pas ajouté ;
   ///   - ses mots déjà là (même mot) sont réutilisés, avec LEUR définition
-  ///     d'ici ;
+  ///     d'ici ; mais si ce mot a plusieurs définitions (ici ou dans le
+  ///     fichier), seulement celle dont le texte est le même ;
   ///   - ses autres mots sont ajoutés au dictionnaire d'ici ;
   /// - sinon, il est ajouté normalement.
   /// « Réutilisé » : l'ancien id pointe vers celui d'ici (_newIds), et la
@@ -606,14 +609,25 @@ class ImportService {
       dictionaries.remove(dictionary);
 
       // Ses mots : réutilisés s'ils sont déjà là, sinon ajoutés ici
-      for (final Map<String, Object?> word in List.of(words)) {
-        if (word['parentDictionary'] != oldId) continue;
-        final localWord = await db.rawQuery(
-          'SELECT id FROM dictionaryWords WHERE parentDictionary = ? AND name = ? COLLATE NOCASE',
+      final List<Map<String, Object?>> fileWords =
+          words.where((word) => word['parentDictionary'] == oldId).toList();
+      for (final Map<String, Object?> word in fileWords) {
+        final localWords = await db.rawQuery(
+          'SELECT id, definition FROM dictionaryWords '
+          'WHERE parentDictionary = ? AND name = ? COLLATE NOCASE ORDER BY id',
           [localId, word['name']],
         );
-        if (localWord.isEmpty) continue; // mot nouveau : ajouté (voir _prepareRow)
-        _newIds[word['id'] as String] = localWord.first['id'] as String;
+        // Plusieurs définitions, ici ou dans le fichier : on ne réutilise
+        // que celle qui a le même texte
+        final String name = (word['name'] as String).toLowerCase();
+        final bool hasSeveral = localWords.length > 1 ||
+            fileWords.where((w) => (w['name'] as String).toLowerCase() == name).length > 1;
+        final String definition = plainTextOf(word['definition']);
+        final localWord = localWords
+            .where((local) => !hasSeveral || plainTextOf(local['definition']) == definition)
+            .firstOrNull;
+        if (localWord == null) continue; // mot nouveau : ajouté (voir _prepareRow)
+        _newIds[word['id'] as String] = localWord['id'] as String;
         words.remove(word);
       }
     }
@@ -950,8 +964,8 @@ class ImportService {
     'notes': ObjectKind.note,
     'sheets': ObjectKind.sheet,
     'rubrics': ObjectKind.rubric,
+    'maps': ObjectKind.map,
     'pins': ObjectKind.pin,
-    // (Pas les cartes : elles n'ont plus de designs)
   };
 
 
@@ -1084,8 +1098,7 @@ class ImportService {
     for (final Object? item in manifest['designs'] as List? ?? const []) {
       final Map design = item as Map;
       final ObjectKind kind = ObjectKind.values.byName(design['kind'] as String);
-      // (Ancien fichier : sceaux de CARTES, qui n'ont plus de designs →
-      // ignorés)
+      // (Sorte d'objet sans designs : ignorée)
       if (!IconCatalog.hasDesigns(kind)) continue;
       final String oldName = design['name'] as String;
 
@@ -1194,7 +1207,7 @@ class ImportService {
   }
 
   /// Prochain numéro libre pour les ids de [table] (« prefix00012 » → 13).
-  Future<int> _nextNumber(Database db, String table, String prefix) async {
+  static Future<int> nextNumber(DatabaseExecutor db, String table, String prefix) async {
     final rows = await db.rawQuery('SELECT id FROM $table WHERE id LIKE ?', ['$prefix%']);
     int max = 0;
     for (final row in rows) {

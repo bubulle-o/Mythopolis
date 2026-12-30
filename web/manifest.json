@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Créer et organiser un univers imaginaire, notamment pour le jeu de rôle : notes, fiches, cartes, dictionnaires, calendriers et frises.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

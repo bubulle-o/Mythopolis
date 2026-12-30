@@ -90,6 +90,16 @@ const Color _sealIconShade = Color(0xFFB0B0B0);
 const double _stampIconScale = 1.35;
 const double _sealIconScale = 1.48;
 
+/// Les icônes globales agrandies dans leur rond (sceau et timbre), par
+/// design : 1.3 = 30 % plus grande. Le pentagramme est rond : il peut
+/// remplir presque tout le rond sans toucher le cercle.
+const Map<String, double> _iconZooms = {
+  '${IconCatalog.globalPrefix}pentagramme': 1.3,
+};
+
+/// Pins : taille d'une icône globale posée sur un fond, en fraction du pin.
+const double _pinIconScale = 0.65;
+
 /// Épaississement des traits de l'icône sur le sceau, en pixels : dans la
 /// grille elle ne fait que 11 px, et ses traits fins ne se verraient pas.
 /// (En pixels, et non en proportion : l'icône affichée en grand, dans
@@ -124,10 +134,8 @@ Widget _iconInDisc(String asset, _Disc disc, double size, int color,
   );
 }
 
-/// L'icône Flutter des cartes : une boussole.
-const IconData mapIcon = Icons.explore;
-
-/// L'icône Flutter des calendriers.
+/// L'icône Flutter des calendriers, pour les petits menus. (Dans la grille :
+/// un dessin, voir [_calendarLayers].)
 const IconData calendarIcon = Icons.calendar_month;
 
 /// Le « nom » de l'icône des frises, pour les menus et les boutons. Elle
@@ -180,37 +188,17 @@ List<Widget> _sceneLayers(double size, int color, String? image) => [
       _layer('$_folder/scene.png', size, color),
     ];
 
-/// Une icône Flutter [icon] de taille [size], de la couleur [color] (ARGB)
-/// ou TEXTURÉE (doré, marbre) si c'est une texture : la texture est
-/// alors posée dans la forme de l'icône.
-class _FlutterIcon extends StatelessWidget {
-  final IconData icon;
-  final double size;
-  final int color;
-
-  const _FlutterIcon(this.icon, this.size, this.color);
-
-  @override
-  Widget build(BuildContext context) {
-    final IconTexture? texture = IconTextures.of(color);
-    if (texture == null) return Icon(icon, size: size, color: Color(color));
-    // Texture pas (encore) chargée : la couleur unie la plus proche
-    if (!IconTextures.isLoaded(texture)) return Icon(icon, size: size, color: Color(texture.plain));
-    // srcIn : la texture, seulement là où l'icône (blanche) est dessinée
-    return ShaderMask(
-      blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => IconTextures.shaderFor(texture, bounds)!,
-      child: Icon(icon, size: size, color: Colors.white),
-    );
-  }
-}
-
-/// Jaune du chevalet des templates dans la fenêtre « Ajouter ».
-const Color _addTemplateBackColor = Color(0xFFFDC005);
+/// Les 2 couches d'un calendrier, du fond vers l'avant : la bande du haut
+/// (coloriée de [bandColor]), puis le calendrier et ses anneaux (toujours
+/// blancs).
+List<Widget> _calendarLayers(double size, int bandColor) => [
+      _layer('$_folder/calendar_up.png', size, bandColor),
+      _layer('$_folder/calendar.png', size), // pas de couleur
+    ];
 
 /// Les 2 couches d'un dictionnaire, du fond vers l'avant : l'encrier
 /// (jamais colorié), puis la plume (coloriée de [quillColor]).
-/// Les images ne sont pas carrées (rognées au plus près, 359 × 644 px) :
+/// Les images ne sont pas carrées (rognées au plus près, 390 × 670 px) :
 /// dans la case carrée, elles prennent toute la hauteur (BoxFit.contain
 /// de _Layer) et sont centrées en largeur. Une marge est déjà dans les
 /// images pour que le dessin occupe 90 % de la hauteur, comme le
@@ -224,22 +212,28 @@ List<Widget> _dictionaryLayers(double size, int quillColor) => [
 /// Ouvre la fenêtre de choix de couleur (la même que pour le texte) pour
 /// une couleur d'icône. Retourne la couleur choisie en ARGB (entier,
 /// comme en base), ou null si annulé.
-/// Les textures (doré, marbres : voir IconTextures) sont aussi proposées.
+/// Les textures (doré, marbres : voir IconTextures) sont aussi proposées ;
+/// avec [allowTransparent], « transparent » aussi (rond gris barré, voir
+/// IconCatalog.canBeTransparent).
 Future<int?> pickIconColor(BuildContext context, {
   required String title,
   required int current,
+  bool allowTransparent = false,
 }) async {
   // Couche texturée : la fenêtre part de la couleur unie la plus proche
   final int start = IconTextures.of(current)?.plain ?? current;
   final Color? color = await ColorChoiceDialog.show(context,
-      title: title, initial: Color(start), allowTextures: true);
+      title: title,
+      initial: Color(start),
+      allowTextures: true,
+      allowTransparent: allowTransparent);
   return color?.toARGB32();
 }
 
 
 /// Un rond de couleur d'icône (menus des couleurs) : rempli de la
 /// texture si la couleur est une texture (doré, marbre), sinon de la
-/// couleur.
+/// couleur. Transparent ([kNoColor]) : un rond gris barré.
 class IconColorDot extends StatelessWidget {
   final int color;
   final double size;
@@ -248,6 +242,7 @@ class IconColorDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (color == kNoColor.toARGB32()) return TransparentDot(size: size);
     final Color border = Theme.of(context).colorScheme.outline;
     final IconTexture? texture = IconTextures.of(color);
     if (texture != null) {
@@ -375,12 +370,20 @@ class _Layer extends StatelessWidget {
 
 /// Les couleurs réellement utilisées pour une icône : celles enregistrées,
 /// complétées par les couleurs par défaut du thème actif s'il en manque
-/// (ex. liste vide).
+/// (ex. liste vide). « Transparent » ne vaut que pour un fond qui a le droit
+/// de l'être (ex. jamais le pied d'une carte) : sinon, couleur par défaut.
 List<int> resolvedColors(ObjectKind kind, IconStyle style) {
   final int count = IconCatalog.colorCount(kind, style.design);
-  final List<int> defaults = defaultIconColors(count);
+  final List<int> defaults = newIconColors(kind, style.design);
+
+  /// La couleur enregistrée numéro [i] est-elle utilisable ?
+  bool isUsable(int i) =>
+      i < style.colors.length &&
+      (style.colors[i] != kNoColor.toARGB32() ||
+          IconCatalog.canBeTransparent(kind, style.design, i));
+
   return [
-    for (int i = 0; i < count; i++) i < style.colors.length ? style.colors[i] : defaults[i],
+    for (int i = 0; i < count; i++) isUsable(i) ? style.colors[i] : defaults[i],
   ];
 }
 
@@ -390,12 +393,14 @@ List<int> resolvedColors(ObjectKind kind, IconStyle style) {
 IconStyle styleForDesign(ObjectKind kind, IconStyle current, String design) {
   final List<int> colors = resolvedColors(kind, current);
   return colors.length == IconCatalog.colorCount(kind, design)
-      ? IconStyle(design, colors)
+      // (Relues pour le nouveau design : il n'a peut-être pas de fond
+      // transparent, voir resolvedColors)
+      ? IconStyle(design, resolvedColors(kind, IconStyle(design, colors)))
       : IconStyle(design, newIconColors(kind, design));
 }
 
 /// Le design d'un NOUVEL objet de type [kind] (null pour la template, qui
-/// n'a pas de design). (Carte : pas de vrai design, son nom ne sert pas.)
+/// n'a pas de design). (Carte : le globe Europe et Afrique.)
 String? defaultDesignOf(ObjectKind kind) => switch (kind) {
       ObjectKind.folder => Folder.defaultIconDesign,
       ObjectKind.note => Note.defaultIconDesign,
@@ -445,7 +450,6 @@ IconStyle? styleOf(Object item) => switch (item) {
       final Folder f => f.iconStyle,
       final Note n => n.iconStyle,
       final Sheet s => s.iconStyle,
-      // Carte : une seule couleur, celle de la boussole
       final MapModel m => m.iconStyle,
       final Rubric r => r.iconStyle,
       final SheetTemplate t => IconStyle('', [t.canvasColor]),
@@ -485,9 +489,11 @@ Widget objectIconOf(Object item, {double size = 24, Color? noteColor}) {
 ///   les couches non coloriables, dessinées telles quelles) ;
 /// - rubrique : rouleau colorié, ruban colorié, puis le sceau du design
 ///   (colorié s'il est coloriable) ;
-/// - carte : la boussole (icône Flutter), de sa couleur ;
+/// - carte : pareil (le pied, puis le fond et le globe du design s'il y en
+///   a ; un fond transparent ne se voit pas) ;
 /// - frise : le rond et la flèche (frise.png), de sa couleur ;
 /// - scène : son image, puis la pellicule coloriée ;
+/// - calendrier : la bande du haut coloriée, puis le calendrier blanc ;
 /// - template : chevalet (jamais colorié), puis le canva colorié ;
 /// - template de rubrique : le timbre colorié, puis l'icône globale
 ///   choisie, en noir ou en blanc, dans son rond.
@@ -525,6 +531,24 @@ class ObjectIcon extends StatelessWidget {
     ];
   }
 
+  /// Pin : les couches du design. Une icône globale posée sur un fond
+  /// visible est plus petite, au milieu, pour que le fond se voie autour.
+  List<Widget> _pinLayers(List<int> colors) {
+    final List<Widget> layers = _designLayers(colors, size);
+    final String? icon = IconCatalog.globalIcon(style.design);
+    // Une seule couche = pas de fond
+    if (icon == null || layers.length < 2 || colors.first == kNoColor.toARGB32()) return layers;
+    final double side = size * _pinIconScale;
+    return [
+      layers.first, // le fond
+      Positioned(
+        left: (size - side) / 2,
+        top: (size - side) / 2,
+        child: _layer(icon, side, colors.last),
+      ),
+    ];
+  }
+
   /// Rubrique : les couches du sceau, puis l'icône globale dans son rond
   /// (s'il y en a une), de la même teinte que le cercle du sceau.
   List<Widget> _sealLayers(List<int> sealColors, double layerSize) {
@@ -533,7 +557,7 @@ class ObjectIcon extends StatelessWidget {
       ..._designLayers(sealColors, layerSize),
       if (icon != null)
         _iconInDisc(icon, _sealDisc, layerSize, sealColors.first,
-            scale: _sealIconScale, shade: _sealIconShade, bold: _sealIconBold),
+            scale: _sealIconScale * (_iconZooms[style.design] ?? 1), shade: _sealIconShade, bold: _sealIconBold),
     ];
   }
 
@@ -552,7 +576,7 @@ class ObjectIcon extends StatelessWidget {
             // Noir ou blanc : même règle que le texte des étiquettes
             if (icon != null)
               _iconInDisc(icon, _stampDisc, stampSize, TagPill.textColorOn(stampColor).toARGB32(),
-                  scale: _stampIconScale),
+                  scale: _stampIconScale * (_iconZooms[style.design] ?? 1)),
           ]),
         ),
       ),
@@ -564,10 +588,6 @@ class ObjectIcon extends StatelessWidget {
     final List<int> colors = resolvedColors(kind, style);
     // Template de rubrique : le timbre
     if (kind == ObjectKind.rubricTemplate) return _buildStamp(colors.first);
-    // Carte : la boussole Flutter, de sa seule couleur
-    if (kind == ObjectKind.map) return _FlutterIcon(mapIcon, size, colors.first);
-    // Calendrier : pareil, avec l'icône calendrier
-    if (kind == ObjectKind.calendar) return _FlutterIcon(calendarIcon, size, colors.first);
     // Frise : son image coloriée, centrée dans la case
     if (kind == ObjectKind.timeline) {
       return SizedBox.square(
@@ -604,14 +624,17 @@ class ObjectIcon extends StatelessWidget {
       height: size,
       child: Stack(
         children: switch (kind) {
-          ObjectKind.folder || ObjectKind.note || ObjectKind.sheet || ObjectKind.pin =>
+          ObjectKind.folder ||
+          ObjectKind.note ||
+          ObjectKind.sheet ||
+          ObjectKind.map =>
             _designLayers(colors, size),
+          ObjectKind.pin => _pinLayers(colors),
           // (traités plus haut)
-          ObjectKind.map ||
           ObjectKind.rubric ||
           ObjectKind.rubricTemplate ||
-          ObjectKind.calendar ||
           ObjectKind.timeline => const [],
+          ObjectKind.calendar => _calendarLayers(size, colors.first),
           ObjectKind.scene => _sceneLayers(size, colors.first, image),
           ObjectKind.sheetTemplate => [
               _layer('$_folder/template_back.png', size), // pas de couleur
@@ -734,37 +757,12 @@ class _CroppedLayers extends StatelessWidget {
 /// - dossier, note, fiche, rubrique, carte (et pin, au cas où) : EXACTEMENT
 ///   l'icône d'un nouvel objet dans la grille (design « Par défaut » avec
 ///   ses couleurs par défaut) ;
-/// - template : le chevalet en JAUNE, puis le canva blanc dessus.
+/// - template de fiche, dictionnaire, calendrier, frise, scène (pas de
+///   design) : pareil, avec leur couleur par défaut.
 /// (Le nom « white » vient de l'époque où ces icônes étaient blanches.)
-Widget whiteObjectIcon(ObjectKind kind, {double size = 24}) {
-  // Style d'un NOUVEL objet de chaque sorte (null pour la template, qui
-  // est dessinée à part plus bas)
-  final IconStyle? defaultStyle = newObjectStyle(kind);
-
-  // Objet « normal » : même dessin que dans les grilles
-  if (defaultStyle != null) {
-    return ObjectIcon(kind: kind, style: defaultStyle, size: size);
-  }
-
-  // Dictionnaire, calendrier, frise, scène : comme dans la grille, couleur
-  // par défaut
-  if (kind == ObjectKind.dictionary ||
-      kind == ObjectKind.calendar ||
-      kind == ObjectKind.timeline ||
-      kind == ObjectKind.scene) {
-    return ObjectIcon(kind: kind, style: const IconStyle('', []), size: size);
-  }
-
-  // Template : le chevalet est dessiné en orange ; on ne peut pas le
-  // multiplier, on remplace sa couleur par du jaune (srcIn : même forme,
-  // couleur unie), puis le canva blanc par-dessus
-  return SizedBox(
-    width: size,
-    height: size,
-    child: Stack(children: [
-      _layer('$_folder/template_back.png', size, _addTemplateBackColor.toARGB32(),
-          BlendMode.srcIn),
-      _layer('$_folder/template_canva.png', size),
-    ]),
-  );
-}
+Widget whiteObjectIcon(ObjectKind kind, {double size = 24}) => ObjectIcon(
+      kind: kind,
+      // Pas de design : style vide = la couleur par défaut
+      style: newObjectStyle(kind) ?? const IconStyle('', []),
+      size: size,
+    );

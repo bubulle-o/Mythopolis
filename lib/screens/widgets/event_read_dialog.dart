@@ -13,6 +13,7 @@ import 'package:mythopolis/screens/widgets/object_picker.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/internal_links.dart';
 import 'package:mythopolis/utils/text_textures.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -209,7 +210,8 @@ class _EventReadDialogState extends State<EventReadDialog> {
         ),
       ),
       actions: [
-        if (origin == null) ...[
+        // (Un évènement du tutoriel ne se modifie pas)
+        if (origin == null && !isTutorialId(event.id)) ...[
           TextButton(
             onPressed: () => Navigator.pop(context, EventAction.delete),
             child: const Text('Supprimer'),

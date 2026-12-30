@@ -1,4 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/models/calendar.dart';
+import 'package:mythopolis/models/calendar_event.dart';
+import 'package:mythopolis/screens/calendar_screen.dart';
+import 'package:mythopolis/services/calendar_event_service.dart';
+import 'package:mythopolis/services/calendar_service.dart';
+import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/screens/folder_screen.dart';
 import 'package:mythopolis/screens/map_screen.dart';
 import 'package:mythopolis/screens/note_read_screen.dart';
@@ -72,14 +80,56 @@ Future<void> _openInternalLink(BuildContext context, String id) async {
 /// Ouvre l'objet [id] (notes, fiches, cartes en lecture) et attend qu'on
 /// revienne. Sert aux rétroliens du menu du clic gauche (« Cité par : ») :
 /// au retour, l'écran peut recharger sa liste.
+/// Un mot du dictionnaire ouvre sa définition ; un évènement, son calendrier.
 Future<void> openObject(BuildContext context, String id) async {
+  if (DictionaryLinks.isWordId(id)) return showWordDefinition(context, id);
   try {
+    if (id.startsWith('event_')) return await _openEventCalendar(context, id);
     final Widget screen = await _screenFor(id);
     if (!context.mounted) return;
     await Navigator.push(context, MaterialPageRoute(builder: (context) => screen));
   } catch (e) {
     if (context.mounted) _showMessage(context, "Cet objet n'existe plus.");
   }
+}
+
+/// Ouvre le calendrier de l'évènement [id], sur le mois de sa date. Erreur
+/// si l'évènement n'existe plus.
+Future<void> _openEventCalendar(BuildContext context, String id) async {
+  final CalendarEvent? event = await CalendarEventService().getEvent(id);
+  if (event == null) throw Exception("Cet évènement n'existe plus.");
+  final Calendar calendar = (await CalendarService().getAllCalendars())
+      .firstWhere((calendar) => calendar.id == event.parentCalendar);
+  final CalendarMath calendarMath =
+      CalendarMath(await CalendarService().loadSettings(calendar.id));
+
+  // « Depuis toujours » : l'année de sa date ne compte pas, on reste sur la
+  // dernière année consultée
+  final int year = event.repeat.always
+      ? (await CalendarService().loadLastViewed(calendar.id)).year
+      : event.start.year;
+  final int day = calendarMath
+      .dayNumberOfDate((year: year, monthId: event.start.monthId, day: event.start.day));
+  if (context.mounted) await openCalendarOn(context, calendar, calendarMath, day);
+}
+
+/// Ouvre [calendar] sur le mois du jour numéro [day], et attend qu'on
+/// revienne. (Un jour hors mois est montré avec le mois qui le précède.)
+Future<void> openCalendarOn(
+    BuildContext context, Calendar calendar, CalendarMath calendarMath, int day) async {
+  final date = calendarMath.dateOf(day);
+  // La place du mois parmi les vrais mois : combien il y en a jusqu'à lui
+  final List<CalendarMonth> all = calendarMath.settings.months;
+  final int month =
+      all.take(all.indexOf(date.entry) + 1).where((entry) => entry.isMonth).length - 1;
+  // Le calendrier s'ouvre toujours sur le dernier mois consulté : on
+  // retient donc celui-ci avant de l'ouvrir
+  await CalendarService().saveLastViewed(calendar.id, date.year, math.max(0, month));
+  if (!context.mounted) return;
+  await Navigator.push(
+    context,
+    MaterialPageRoute(builder: (context) => CalendarScreen(calendar: calendar)),
+  );
 }
 
 /// L'écran qui ouvre l'objet [id], selon le début de son ID. Erreur si

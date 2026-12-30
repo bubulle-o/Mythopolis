@@ -37,6 +37,7 @@ import 'package:mythopolis/services/calendar_service.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:mythopolis/utils/week_events_layout.dart';
 import 'package:provider/provider.dart';
 
@@ -131,6 +132,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
   /// Ouvert pour choisir quelque chose (une naissance ou un jour), et pas
   /// pour consulter le calendrier.
   bool get _isPicking => widget.pickBirth || widget.pickDay;
+
+  /// Calendrier du tutoriel : lecture seule (ni réglages, ni « + Évènement »).
+  bool get _isLocked => isTutorialId(widget.calendar.id);
 
   /// Toujours en thème sombre, comme les notes et les dictionnaires.
   static const AppTheme _readTheme = AppTheme.dark;
@@ -274,14 +278,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
         events: _events,
         // Choisir une naissance : la carte se ferme d'abord, puis l'écran
         addLabel: widget.pickBirth ? 'Nouvelle' : 'Évènement',
-        onAdd: () {
-          if (widget.pickBirth) {
-            Navigator.pop(dialogContext);
-            pickThisDay();
-          } else {
-            _addEvent(number);
-          }
-        },
+        // Calendrier du tutoriel : on ne lui ajoute pas d'évènement
+        onAdd: _isLocked && !widget.pickBirth
+            ? null
+            : () {
+                if (widget.pickBirth) {
+                  Navigator.pop(dialogContext);
+                  pickThisDay();
+                } else {
+                  _addEvent(number);
+                }
+              },
         onOpen: (span) {
           if (widget.pickBirth) Navigator.pop(dialogContext);
           _openEvent(span);
@@ -401,6 +408,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
   /// couleur.
   Future<void> _showLookMenu(EventSpan span, Offset position) async {
     final CalendarEvent event = span.event;
+    // Évènement ou scène du tutoriel : rien à changer
+    if (isTutorialId(event.id)) return;
     // Celui d'un calendrier associé ne se modifie que là-bas
     if (!span.isScene && event.parentCalendar != widget.calendar.id) {
       final RelatedCalendar? other =
@@ -655,11 +664,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 tooltip: 'Frises',
                 onPressed: _openTimelines,
               ),
-              IconButton(
-                icon: const Icon(Icons.settings),
-                tooltip: 'Réglages du calendrier',
-                onPressed: _openSettings,
-              ),
+              if (!_isLocked)
+                IconButton(
+                  icon: const Icon(Icons.settings),
+                  tooltip: 'Réglages du calendrier',
+                  onPressed: _openSettings,
+                ),
             ],
           ],
         ),

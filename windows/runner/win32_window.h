@@ -90,6 +90,14 @@ class Win32Window {
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
 
+  // Taille et place de la fenetre, retenues d'une fois sur l'autre (voir
+  // win32_window.cpp).
+  void RestorePlacement(HWND window);
+  static void SavePlacement(HWND window);
+
+  // La fenetre doit-elle s'ouvrir agrandie ? (Oui au tout premier demarrage.)
+  bool open_maximized_ = true;
+
   bool quit_on_close_ = false;
 
   // window handle for top level window.

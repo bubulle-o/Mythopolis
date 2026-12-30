@@ -19,7 +19,8 @@ import 'package:path_provider/path_provider.dart';
 ///    plus qu'une.
 /// 3. Supprime les fichiers que plus aucune donnée n'utilise (fonds,
 ///    photos, bannières, images des jauges personnalisées), sauf ceux
-///    créés depuis le lancement de l'appli (pas encore enregistrés en base).
+///    créés depuis le lancement de l'appli (pas encore enregistrés en base)
+///    et ceux dont une copie de secours a besoin (voir DatabaseBackup).
 /// 4. Transforme en texte les liens vers des objets supprimés (voir
 ///    LinkCleaner).
 ///
@@ -65,20 +66,33 @@ class StorageMaintenance {
   /// l'appli : une erreur ici est simplement ignorée (on réessaiera au
   /// prochain lancement).
   static Future<void> run() async {
-    // Heure du lancement : les fichiers créés APRÈS (pendant que
-    // l'utilisateur travaille) ne sont jamais supprimés ici, voir étape 3
-    final DateTime sessionStart = DateTime.now();
+    _sessionStart = DateTime.now();
     try {
       // Ancienne base de côté : on ne touche à aucune image
       if (!await DatabaseBackup.hasSetAsideDatabase()) {
         await _moveFromDocuments();
         await _mergeDuplicates();
-        await _deleteUnusedFiles(sessionStart);
+        await _deleteUnusedFiles();
       }
       // 4. Liens vers des objets supprimés → texte (voir LinkCleaner)
       await LinkCleaner.removeDeadLinks();
     } catch (_) {
       // Ménage facultatif : on ne gêne jamais l'utilisateur
+    }
+  }
+
+  /// Heure du lancement : les fichiers créés APRÈS (pendant que
+  /// l'utilisateur travaille) ne sont jamais supprimés ici, voir étape 3.
+  static DateTime _sessionStart = DateTime.now();
+
+  /// L'étape 3 seule, quand une copie de la base vient d'être supprimée : les
+  /// images qu'elle était la dernière à garder partent tout de suite. Rien ne
+  /// part tant qu'une ancienne base est encore de côté.
+  static Future<void> deleteUnusedImages() async {
+    try {
+      if (!await DatabaseBackup.hasSetAsideDatabase()) await _deleteUnusedFiles();
+    } catch (_) {
+      // Pas grave : le ménage du prochain lancement s'en chargera
     }
   }
 
@@ -179,12 +193,12 @@ class StorageMaintenance {
   /// ligne de la base ne référence. Les anciens dossiers de Documents
   /// devenus vides sont supprimés.
   ///
-  /// PROTECTION : un fichier modifié depuis [sessionStart] n'est jamais
+  /// PROTECTION : un fichier modifié depuis [_sessionStart] n'est jamais
   /// supprimé. Exemple : une image insérée dans une note est copiée tout
   /// de suite, mais la note n'est enregistrée qu'une seconde plus tard
   /// (sauvegarde automatique) ; entre les deux, la base ne la connaît pas
   /// encore. Si elle est vraiment inutile, elle partira au lancement suivant.
-  static Future<void> _deleteUnusedFiles(DateTime sessionStart) async {
+  static Future<void> _deleteUnusedFiles() async {
     final Set<String> used = await _referencedPaths();
     final String appRoot = (await AppStorage.root()).path;
     final String documents = (await getApplicationDocumentsDirectory()).path;
@@ -199,7 +213,9 @@ class StorageMaintenance {
           if (!pattern.hasMatch(p.basename(entity.path))) continue; // pas à nous
           if (used.contains(_key(entity.path))) continue;           // utilisé
           // Créé pendant cette session : protégé (voir plus haut)
-          if (!(await entity.lastModified()).isBefore(sessionStart)) continue;
+          if (!(await entity.lastModified()).isBefore(_sessionStart)) continue;
+          // Une copie de secours en a besoin : gardé
+          if (await DatabaseBackup.isImageInCopies(entity.path)) continue;
           await entity.delete();
         }
 

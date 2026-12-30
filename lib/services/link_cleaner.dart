@@ -17,7 +17,8 @@ import 'package:mythopolis/utils/dictionary_links.dart';
 /// le même ID. Le texte du lien reste, seul le lien est retiré (comme à
 /// l'import, voir ImportService._fixQuill).
 ///
-/// Retire aussi les étiquettes des objets supprimés (table objectTags).
+/// Retire aussi les étiquettes des objets supprimés (table objectTags), et
+/// les enlève des favoris (table favorites).
 ///
 /// Appelé :
 /// - après chaque suppression (dossier — avec tout son contenu —, note,
@@ -111,6 +112,8 @@ class LinkCleaner {
     // (Même raison que pour les liens : l'ID d'un objet supprimé sera
     // réutilisé, et le nouvel objet hériterait sinon de ses étiquettes.)
     await db.rawDelete('DELETE FROM objectTags WHERE objectId NOT IN ($_existingIds)');
+    // Pareil pour les favoris
+    await db.rawDelete('DELETE FROM favorites WHERE objectId NOT IN ($_existingIds)');
   }
 
   /// Le texte [content] (Delta JSON) sans ses liens internes dont l'ID

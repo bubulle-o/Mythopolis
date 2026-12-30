@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -157,7 +158,7 @@ class _BackgroundCropDialogState extends State<BackgroundCropDialog> {
         _center = Offset(_imageWidth / 2, _imageHeight / 2);
       });
     } catch (e) {
-      if (mounted) setState(() => _error = "Impossible de lire l'image : $e");
+      if (mounted) setState(() => _error = "Impossible de lire l'image. ${errorMessage(e)}");
     }
   }
 

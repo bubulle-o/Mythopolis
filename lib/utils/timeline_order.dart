@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:mythopolis/models/scene.dart';
 import 'package:mythopolis/models/scene_time.dart';
+import 'package:mythopolis/utils/sorting.dart';
 
 
 //////////////////////////////////////////////////////
@@ -195,8 +196,7 @@ class TimelineOrder {
   static void _merge(_Moment a, _Moment b, List<Map<String, _Moment>> owners) {
     if (a == b || _isBefore(a, b) || _isBefore(b, a)) return;
     a.scenes.addAll(b.scenes);
-    a.scenes.sort((x, y) =>
-        x.scene.name.toLowerCase().compareTo(y.scene.name.toLowerCase()));
+    a.scenes.sort((x, y) => compareText(x.scene.name, y.scene.name));
     a.time = _latest(a.time, b.time);
     for (final _Moment next in b.next) {
       next.previous.remove(b);

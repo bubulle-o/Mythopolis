@@ -3,11 +3,13 @@ import 'package:mythopolis/models/tag.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/screens/widgets/object_menu.dart';
+import 'package:mythopolis/screens/widgets/tag_manager.dart';
 import 'package:mythopolis/screens/widgets/tag_pill.dart';
 import 'package:mythopolis/services/backlink_service.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/utils/internal_links.dart';
 import 'package:mythopolis/utils/sorting.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -21,9 +23,9 @@ import 'package:mythopolis/utils/sorting.dart';
 /// Contenu, de haut en bas :
 /// - « Étiquettes : » : les étiquettes POSÉES sur l'objet, en pastilles
 ///   (× pour en retirer une) ;
-/// - « + Ajouter une étiquette » : choisir parmi les étiquettes existantes
-///   (elles se créent, se modifient et se suppriment dans les Paramètres
-///   → Gestion des designs → Étiquettes, voir tag_manager.dart) ;
+/// - « + Ajouter une étiquette » : choisir parmi les étiquettes existantes,
+///   ou en créer une (elles se modifient et se suppriment dans les
+///   Paramètres → Gestion des designs → Étiquettes, voir tag_manager.dart) ;
 /// - « Cité par : » : les objets qui ont un lien vers celui-ci
 ///   (« Fiche : nom »…), cliquables.
 ///
@@ -92,6 +94,9 @@ class _InfoMenuState extends State<_InfoMenu> {
   /// ID de l'objet (« note_00012 »…).
   late final String _id = idOf(widget.item);
 
+  /// Objet du tutoriel : ses étiquettes ne se changent pas.
+  bool get _isLocked => isTutorialId(_id);
+
   /// Les étiquettes posées sur l'objet.
   List<Tag> _tags = const [];
 
@@ -130,9 +135,10 @@ class _InfoMenuState extends State<_InfoMenu> {
     await _afterTagChange();
   }
 
-  /// « + Ajouter une étiquette » : choix parmi les étiquettes existantes.
-  Future<void> _addExisting() async {
-    final Tag? tag = await _pickExistingTag(context, exclude: _tags);
+  /// « + Ajouter une étiquette » : en choisir ou en créer une, posée
+  /// aussitôt sur l'objet.
+  Future<void> _addTag() async {
+    final Tag? tag = await _pickTag(context, exclude: _tags);
     if (tag == null) return; // fermée sans choix
     await TagService().addTagTo(_id, tag.id);
     await _afterTagChange();
@@ -231,11 +237,12 @@ class _InfoMenuState extends State<_InfoMenu> {
               runSpacing: 6,
               children: [
                 for (final Tag tag in _tags)
-                  TagPill.of(tag, onRemove: () => _remove(tag)),
+                  TagPill.of(tag, onRemove: _isLocked ? null : () => _remove(tag)),
               ],
             ),
           ),
-        MenuRow(icon: Icons.add, label: 'Ajouter une étiquette', onTap: _addExisting),
+        if (!_isLocked)
+          MenuRow(icon: Icons.add, label: 'Ajouter une étiquette', onTap: _addTag),
       ];
 
   /// Partie « Cité par » : un objet par ligne, « Type : nom ». Un clic
@@ -261,14 +268,14 @@ class _InfoMenuState extends State<_InfoMenu> {
 
 
 //////////////////////////////////////////////////////
-//          CHOIX D'UNE ÉTIQUETTE EXISTANTE         //
+//         CHOIX (OU CRÉATION) D'UNE ÉTIQUETTE      //
 //////////////////////////////////////////////////////
 
-/// Fenêtre « Ajouter une étiquette » : les étiquettes qui ne sont pas
-/// encore sur l'objet ([exclude]), en pastilles. Clic sur une pastille :
-/// choisie (fenêtre fermée). Retourne l'étiquette choisie (null si
-/// fermée sans choix).
-Future<Tag?> _pickExistingTag(BuildContext context, {required List<Tag> exclude}) async {
+/// Fenêtre « Ajouter une étiquette » : « + Nouvelle étiquette », puis les
+/// étiquettes qui ne sont pas encore sur l'objet ([exclude]), en pastilles.
+/// Une étiquette créée, ou cliquée, est choisie (fenêtre fermée). Retourne
+/// l'étiquette choisie (null si fermée sans choix).
+Future<Tag?> _pickTag(BuildContext context, {required List<Tag> exclude}) async {
   final Set<String> excluded = exclude.map((tag) => tag.id).toSet();
   // Les étiquettes proposées : toutes, sauf celles déjà posées
   final List<Tag> tags = (await TagService().getAllTags())
@@ -282,19 +289,36 @@ Future<Tag?> _pickExistingTag(BuildContext context, {required List<Tag> exclude}
       title: const Text('Ajouter une étiquette'),
       content: SizedBox(
         width: 320,
-        child: tags.isEmpty
-            ? const Text('Aucune autre étiquette. Elles se créent dans les '
-                'Paramètres → Gestion des designs → Étiquettes.')
-            : SingleChildScrollView(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final Tag tag in tags)
-                      TagPill.of(tag, onTap: () => Navigator.pop(dialogContext, tag)),
-                  ],
-                ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Créer : fenêtre nom + couleur (la même que dans les
+              // Paramètres) ; l'étiquette créée est aussitôt choisie
+              MenuRow(
+                icon: Icons.add,
+                label: 'Nouvelle étiquette',
+                onTap: () async {
+                  final Tag? created = await showCreateTagDialog(dialogContext);
+                  if (created != null && dialogContext.mounted) {
+                    Navigator.pop(dialogContext, created);
+                  }
+                },
               ),
+              const SizedBox(height: 8),
+              // Les étiquettes existantes
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final Tag tag in tags)
+                    TagPill.of(tag, onTap: () => Navigator.pop(dialogContext, tag)),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
       actions: [
         TextButton(

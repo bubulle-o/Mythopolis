@@ -9,10 +9,16 @@ import 'package:mythopolis/providers/settings_provider.dart';
 import 'package:mythopolis/models/tag.dart';
 import 'package:mythopolis/screens/widgets/object_actions.dart';
 import 'package:mythopolis/screens/widgets/object_info_menu.dart';
+import 'package:mythopolis/screens/widgets/object_selection.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/screens/widgets/settings_button.dart';
 import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
+import 'package:mythopolis/utils/go_back.dart';
+import 'package:mythopolis/utils/internal_links.dart';
+import 'package:mythopolis/services/favorite_service.dart';
+import 'package:mythopolis/services/folder_service.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:mythopolis/screens/widgets/framed_page.dart';
 import 'package:mythopolis/screens/widgets/tab_icon.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
@@ -39,26 +45,55 @@ import 'package:mythopolis/models/scene.dart';
 import 'package:mythopolis/providers/scene_provider.dart';
 import 'package:mythopolis/screens/scene_screen.dart';
 import 'package:mythopolis/screens/widgets/create_scene_dialog.dart';
+import 'package:mythopolis/screens/widgets/search_results_grid.dart';
+import 'package:mythopolis/services/text_search_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/route_observer.dart';
 
 
 //////////////////////////////////////////////////////
 //                   WIDGET PRINCIPAL               //
 //////////////////////////////////////////////////////
 
+/// Le contenu d'un dossier.
+///
+/// Sert aussi au faux dossier « Favoris » de l'accueil ([FolderScreen.favorites]) :
+/// mêmes onglets, même recherche, mêmes menus. Seules différences : pas de
+/// bouton + (on y ajoute un objet par son étoile), et le contenu est relu en
+/// entier après chaque action (voir _reloadFavorites).
 class FolderScreen extends StatefulWidget {
   final Folder folder;
 
   const FolderScreen({super.key, required this.folder});
+
+  FolderScreen.favorites({super.key})
+      : folder = Folder(FavoriteService.folderId, 'Favoris', null, null);
 
   @override
   State<FolderScreen> createState() => _FolderScreenState();
 }
 
 class _FolderScreenState extends State<FolderScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, RouteAware {
 
   late TabController _tabController;
 
+  /// Les objets sélectionnés par Ctrl + clic (voir ObjectSelection).
+  late final ObjectSelection _selection = ObjectSelection(onActionDone: _reloadFavorites);
+
+  /// Cet écran montre-t-il les favoris ?
+  bool get _isFavorites => widget.folder.id == FavoriteService.folderId;
+
+  /// Favoris seulement : relit tout. Après une action, l'appli relit le VRAI
+  /// dossier de l'objet ; pour un dossier normal, cela suffit.
+  void _reloadFavorites() {
+    // (mounted : l'écran a pu être fermé pendant l'action)
+    if (mounted && _isFavorites) _reloadContent();
+  }
+
+  /// Menu du clic droit de [item].
+  void _showMenu(Object item, Rect iconRect) =>
+      showItemMenu(context, item, iconRect, onChanged: _reloadFavorites);
 
   //////////////////////////////////////////////////////
   //                 INITIALISATION                   //
@@ -69,6 +104,8 @@ class _FolderScreenState extends State<FolderScreen>
     super.initState();
     // (Les rubans suivent eux-mêmes les changements d'onglet : FramedPage)
     _tabController = TabController(length: _tabs.length, vsync: this);
+    _openFolders.add(this);
+    _loadPath();
     // Charge le contenu du dossier courant : sous-dossiers, notes, fiches,
     // rubriques, cartes, scènes.
     // (Microtask : pas de notifyListeners pendant le build. `mounted` :
@@ -84,6 +121,34 @@ class _FolderScreenState extends State<FolderScreen>
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    subscribeToRouteObserver(this, context); // pour didPopNext
+  }
+
+  /// Retour d'une note, d'une fiche… : pendant une recherche, on relit les
+  /// textes et les étiquettes, qui ont pu changer. La sélection est annulée :
+  /// ses objets ont pu être supprimés.
+  @override
+  void didPopNext() {
+    _selection.clear();
+    if (_isFavorites) {
+      _reloadContent(); // relit aussi les textes et les étiquettes
+    } else if (_query.trim().isNotEmpty) {
+      _loadSearchData();
+    }
+  }
+
+  @override
+  void dispose() {
+    appRouteObserver.unsubscribe(this);
+    _openFolders.remove(this);
+    _tabController.dispose();
+    _selection.dispose();
+    super.dispose();
+  }
+
 
   //////////////////////////////////////////////////////
   //                     BUILD                        //
@@ -93,9 +158,12 @@ class _FolderScreenState extends State<FolderScreen>
   Widget build(BuildContext context) {
     // Tri choisi dans les paramètres (le même pour tous les dossiers)
     final SortMode sortMode = context.watch<SettingsProvider>().sortMode;
+    // Tutoriel masqué (Paramètres) : ses objets ne sont pas dans les favoris
+    _hideTutorial = _isFavorites && !context.watch<SettingsProvider>().showTutorial;
 
     // Contenu du dossier, chaque liste filtrée par la recherche (si elle
-    // est ouverte : par nom OU par étiquette) puis triée
+    // est ouverte : par nom, étiquette OU texte) puis triée
+    _excerpts = TextSearchService.find(_texts, _query);
     final List<Folder> folders = sortItems(
       context.watch<FolderProvider>().getFolders(widget.folder.id)
           .where((f) => _matches(f.id, f.name)).toList(),
@@ -137,16 +205,67 @@ class _FolderScreenState extends State<FolderScreen>
     // Design commun avec l'accueil (voir FramedPage)
     return FramedPage(
       title: widget.folder.name,
+      path: [
+        (label: 'Accueil', icon: Icons.home, onTap: () => goBackTo(Navigator.of(context))),
+        for (final Folder parent in _parents)
+          (label: parent.name, icon: null, onTap: () => _goToParent(parent)),
+      ],
       tabs: _tabs,
       tabController: _tabController,
       tabViews: _buildTabViews(
           context, sortMode, allItems, folders, notes, sheets, rubrics, maps, scenes),
       onBack: () => Navigator.maybePop(context),
-      onAdd: _showAddMenu,
+      // (Dossier du tutoriel : on n'y ajoute rien)
+      onAdd: _isFavorites || isTutorialId(widget.folder.id) ? null : _showAddMenu,
       // Recherche sur place : chaque onglet ne montre que ce qui correspond
       onSearchChanged: _onSearchChanged,
-      searchHint: 'Rechercher dans ce dossier',
+      searchHint: _isFavorites ? 'Rechercher dans les favoris' : 'Rechercher dans ce dossier',
+      selection: _selection,
     );
+  }
+
+
+  //////////////////////////////////////////////////////
+  //            CHEMIN (« (maison) › Monde »)         //
+  //////////////////////////////////////////////////////
+
+  /// Les dossiers qui contiennent celui-ci, du plus haut au plus proche
+  /// (vide s'il est rangé à l'accueil).
+  List<Folder> _parents = const [];
+
+  /// Les pages de dossier ouvertes, les unes par-dessus les autres (la
+  /// dernière est au-dessus). Commun à toutes (static).
+  static final List<_FolderScreenState> _openFolders = [];
+
+  /// (Re)lit les dossiers parents, en remontant jusqu'à l'accueil.
+  Future<void> _loadPath() async {
+    final Map<String, Folder> byId = {
+      for (final Folder folder in await FolderService().getAllFolders()) folder.id: folder,
+    };
+    final List<Folder> parents = [];
+    // (Relu en base : le dossier a pu être déplacé depuis son ouverture)
+    Folder? parent = byId[byId[widget.folder.id]?.parentFolder];
+    while (parent != null) {
+      parents.insert(0, parent);
+      parent = byId[parent.parentFolder];
+    }
+    if (mounted) setState(() => _parents = parents);
+  }
+
+  /// Clic sur [parent] dans le chemin :
+  /// - on est passé par lui pour venir ici → on revient sur sa page ;
+  /// - sinon (dossier ouvert par la recherche ou un lien) → on l'ouvre
+  ///   par-dessus, et Retour ramène ici.
+  Future<void> _goToParent(Folder parent) async {
+    final _FolderScreenState? opened =
+        _openFolders.where((screen) => screen.widget.folder.id == parent.id).lastOrNull;
+    final Route<dynamic>? page = opened == null ? null : ModalRoute.of(opened.context);
+    // (isActive : pas une page en train de se fermer)
+    if (page != null && page.isActive) return goBackTo(Navigator.of(context), target: page);
+    await openObject(context, parent.id); // attend le retour
+    if (!mounted) return;
+    _reloadContent();
+    _loadPath();
   }
 
 
@@ -161,25 +280,50 @@ class _FolderScreenState extends State<FolderScreen>
   /// d'une recherche (voir TagService.tagsByObject).
   Map<String, List<Tag>> _tagsByObject = const {};
 
+  /// L'intérieur de tous les textes, lu en même temps que les étiquettes.
+  List<SearchableText> _texts = const [];
+
+  /// Les objets dont un TEXTE contient la recherche : ID → l'extrait
+  /// (recalculé à chaque build, voir TextSearchService).
+  Map<String, SearchExcerpt> _excerpts = const {};
+
   /// Nouvelle frappe dans la barre de recherche. Au début d'une
-  /// recherche, on (re)lit les étiquettes.
+  /// recherche, on (re)lit les étiquettes et les textes.
   Future<void> _onSearchChanged(String query) async {
     final bool starting = _query.trim().isEmpty && query.trim().isNotEmpty;
     setState(() => _query = query);
-    if (starting) await _loadTags();
+    if (starting) await _loadSearchData();
   }
 
-  /// (Re)lit les étiquettes de tous les objets.
-  Future<void> _loadTags() async {
+  /// (Re)lit les étiquettes et les textes de tous les objets.
+  Future<void> _loadSearchData() async {
     final Map<String, List<Tag>> tags = await TagService().tagsByObject();
-    if (mounted) setState(() => _tagsByObject = tags);
+    final List<SearchableText> texts = await TextSearchService().loadTexts();
+    if (!mounted) return;
+    setState(() {
+      _tagsByObject = tags;
+      _texts = texts;
+    });
   }
 
   /// Vrai si l'objet [id] nommé [name] correspond à la recherche : par
-  /// son nom, OU par une de ses étiquettes.
-  bool _matches(String id, String name) =>
-      matchesSearch(name, _query) ||
-      matchingTags(_tagsByObject[id], _query).isNotEmpty;
+  /// son nom, par une de ses étiquettes, OU par un de ses textes.
+  bool _matches(String id, String name) {
+    if (_hideTutorial && isTutorialId(id)) return false;
+    return matchesSearch(name, _query) ||
+        matchingTags(_tagsByObject[id], _query).isNotEmpty ||
+        _excerpts.containsKey(id);
+  }
+
+  /// Faut-il cacher les objets du tutoriel ? (Recalculé à chaque build.)
+  bool _hideTutorial = false;
+
+  /// L'extrait à montrer sous [item] : seulement s'il n'est trouvé QUE par
+  /// un de ses textes (sinon, le nom ou l'étiquette suffit).
+  SearchExcerpt? _excerptOf(Object item) =>
+      matchesSearch(nameOf(item), _query) || _foundTagsOf(idOf(item)).isNotEmpty
+          ? null
+          : _excerpts[idOf(item)];
 
   /// Les étiquettes de l'objet [id] trouvées par la recherche, affichées
   /// en pastilles sous son nom.
@@ -195,7 +339,8 @@ class _FolderScreenState extends State<FolderScreen>
     context.read<RubricProvider>().loadRubrics(widget.folder.id);
     context.read<MapProvider>().loadMaps(widget.folder.id);
     context.read<SceneProvider>().loadScenes(widget.folder.id);
-    _loadTags();
+    // (Hors recherche : inutile, ils seront relus au début de la prochaine)
+    if (_query.trim().isNotEmpty) _loadSearchData();
   }
 
   /// Menu du clic gauche de [item] (étiquettes + « Cité par »). Répond
@@ -211,7 +356,7 @@ class _FolderScreenState extends State<FolderScreen>
     (icon: TabIcon.folder(), label: 'Dossiers'),
     (icon: TabIcon.image('onglet_note.png', scale: 0.75), label: 'Notes'),
     (icon: TabIcon.image('onglet_sheet.png'), label: 'Rubriques\n& Fiches'),
-    (icon: TabIcon.image('onglet_map.png'), label: 'Cartes\n& Scènes'),
+    (icon: TabIcon.image('onglet_map.png', scale: 1.3), label: 'Cartes\n& Scènes'),
   ];
 
   /// Le contenu de chaque onglet (une grille par onglet).
@@ -226,26 +371,25 @@ class _FolderScreenState extends State<FolderScreen>
     List<MapModel> maps,
     List<Scene> scenes,
   ) {
-    // Pendant une recherche, cases un peu plus hautes : les étiquettes
-    // trouvées s'écrivent sous le nom
-    final double cellHeight = _query.trim().isEmpty
-        ? FramedDesign.gridCellHeight
-        : FramedDesign.gridCellHeight + 16;
+    // Recherche en cours : dans chaque onglet, ce qui est trouvé par le nom,
+    // puis par étiquette, puis dans les textes
+    if (_query.trim().isNotEmpty) {
+      return [
+        _buildResults(allItems),
+        _buildResults(folders),
+        _buildResults(notes),
+        _buildResults(sortItems<Object>([...rubrics, ...sheets], sortMode)),
+        _buildResults(sortItems<Object>([...maps, ...scenes], sortMode)),
+      ];
+    }
+
+    const double cellHeight = FramedDesign.gridCellHeight;
     return [
       // ── Onglet "Tout" : dossiers, notes, fiches, cartes ───
       ItemGrid(
         itemCount: allItems.length,
         cellHeight: cellHeight,
-        itemBuilder: (context, index) {
-          final item = allItems[index];
-          if (item is Folder) { return _buildFolderTile(context,item ); }
-          else if (item is Note) {return _buildNoteTile(context,item ); }
-          else if (item is Sheet) {return _buildSheetTile(context, item); }
-          else if (item is Rubric) {return _buildRubricTile(context, item); }
-          else if (item is MapModel) {return _buildMapTile(context, item); }
-          else if (item is Scene) {return _buildSceneTile(context, item); }
-          else {return SizedBox.shrink(); } // widget vide invisible
-        },
+        itemBuilder: (context, index) => _buildTile(allItems[index]),
       ),
 
       // ── Onglet "Dossiers" ──────────────────────────
@@ -269,6 +413,29 @@ class _FolderScreenState extends State<FolderScreen>
       _buildMapsTab(sortMode, maps, scenes, cellHeight),
     ];
   }
+
+  /// Les résultats de la recherche dans un onglet (voir SearchResultsGrid).
+  Widget _buildResults(List<Object> items) {
+    return SearchResultsGrid(
+      results: items,
+      query: _query,
+      tags: _tagsByObject,
+      // Un peu plus hautes : les étiquettes trouvées s'écrivent sous le nom
+      cellHeight: FramedDesign.gridCellHeight + 16,
+      tileBuilder: _buildTile,
+    );
+  }
+
+  /// La tuile d'un objet, selon son type.
+  Widget _buildTile(Object item) => switch (item) {
+        final Folder f => _buildFolderTile(context, f),
+        final Note n => _buildNoteTile(context, n),
+        final Sheet s => _buildSheetTile(context, s),
+        final Rubric r => _buildRubricTile(context, r),
+        final MapModel m => _buildMapTile(context, m),
+        final Scene s => _buildSceneTile(context, s),
+        _ => const SizedBox.shrink(), // widget vide invisible
+      };
 
   /// L'onglet « Cartes & Scènes » : même principe que « Rubriques &
   /// Fiches » (voir _buildSheetsTab), les cartes puis les scènes.
@@ -433,7 +600,9 @@ class _FolderScreenState extends State<FolderScreen>
   // - clic gauche : menu étiquettes + « Cité par » (voir _showInfo) ;
   // - clic droit : menu commun (voir showItemMenu, dans
   //   object_actions.dart) à côté de l'icône ;
-  // - pendant une recherche : étiquettes trouvées sous le nom.
+  // - Ctrl + clic : sélectionne (voir ObjectSelection) ;
+  // - pendant une recherche : étiquettes ou extrait trouvés sous le nom
+  //   (pas d'extrait pour un dossier : il n'a pas de texte à lui).
 
   /// Tuile d'un dossier. Double clic : l'ouvre.
   Widget _buildFolderTile(BuildContext context, Folder folder) {
@@ -442,7 +611,9 @@ class _FolderScreenState extends State<FolderScreen>
       name: folder.name,
       tags: _foundTagsOf(folder.id),
       onInfo: (iconRect) => _showInfo(folder, iconRect),
-      onContextMenu: (iconRect) => showItemMenu(context, folder, iconRect),
+      onContextMenu: (iconRect) => _showMenu(folder, iconRect),
+      selection: _selection,
+      item: folder,
       onOpen: () => Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => FolderScreen(folder: folder)),
@@ -459,8 +630,11 @@ class _FolderScreenState extends State<FolderScreen>
       image: objectIconOf(note, size: FramedDesign.gridIconSize),
       name: note.name,
       tags: _foundTagsOf(note.id),
+      excerpt: _excerptOf(note),
       onInfo: (iconRect) => _showInfo(note, iconRect),
-      onContextMenu: (iconRect) => showItemMenu(context, note, iconRect),
+      onContextMenu: (iconRect) => _showMenu(note, iconRect),
+      selection: _selection,
+      item: note,
       onOpen: () => Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => NoteReadScreen(note: note)),
@@ -477,8 +651,11 @@ class _FolderScreenState extends State<FolderScreen>
       image: objectIconOf(sheet, size: FramedDesign.gridIconSize),
       name: sheet.name,
       tags: _foundTagsOf(sheet.id),
+      excerpt: _excerptOf(sheet),
       onInfo: (iconRect) => _showInfo(sheet, iconRect),
-      onContextMenu: (iconRect) => showItemMenu(context, sheet, iconRect),
+      onContextMenu: (iconRect) => _showMenu(sheet, iconRect),
+      selection: _selection,
+      item: sheet,
       onOpen: () => _openSheet(context, sheet),
     );
   }
@@ -490,8 +667,11 @@ class _FolderScreenState extends State<FolderScreen>
       image: objectIconOf(rubric, size: FramedDesign.gridIconSize),
       name: rubric.name,
       tags: _foundTagsOf(rubric.id),
+      excerpt: _excerptOf(rubric),
       onInfo: (iconRect) => _showInfo(rubric, iconRect),
-      onContextMenu: (iconRect) => showItemMenu(context, rubric, iconRect),
+      onContextMenu: (iconRect) => _showMenu(rubric, iconRect),
+      selection: _selection,
+      item: rubric,
       onOpen: () => _openRubric(context, rubric),
     );
   }
@@ -502,8 +682,11 @@ class _FolderScreenState extends State<FolderScreen>
       image: objectIconOf(map, size: FramedDesign.gridIconSize),
       name: map.name,
       tags: _foundTagsOf(map.id),
+      excerpt: _excerptOf(map),
       onInfo: (iconRect) => _showInfo(map, iconRect),
-      onContextMenu: (iconRect) => showItemMenu(context, map, iconRect),
+      onContextMenu: (iconRect) => _showMenu(map, iconRect),
+      selection: _selection,
+      item: map,
       onOpen: () => _openMap(context, map),
     );
   }
@@ -514,8 +697,11 @@ class _FolderScreenState extends State<FolderScreen>
       image: objectIconOf(scene, size: FramedDesign.gridIconSize),
       name: scene.name,
       tags: _foundTagsOf(scene.id),
+      excerpt: _excerptOf(scene),
       onInfo: (iconRect) => _showInfo(scene, iconRect),
-      onContextMenu: (iconRect) => showItemMenu(context, scene, iconRect),
+      onContextMenu: (iconRect) => _showMenu(scene, iconRect),
+      selection: _selection,
+      item: scene,
       onOpen: () => _openScene(context, scene),
     );
   }
@@ -593,13 +779,6 @@ class _FolderScreenState extends State<FolderScreen>
   // Fenêtres à un seul champ : la touche Entrée fait la même chose que le
   // bouton de validation (submit), si le champ est rempli.
 
-  /// Affiche une erreur en bas de l'écran (sans "Exception: ").
-  void _showError(BuildContext context, Object error) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
-    );
-  }
-
   /// « Nouvelle fiche » : fenêtre de création, puis ouverture en édition.
   Future<void> _createSheet(BuildContext context) async {
     final String? id = await CreateSheetDialog.show(context, widget.folder.id);
@@ -631,6 +810,7 @@ class _FolderScreenState extends State<FolderScreen>
     final ClickCooldown cooldown = ClickCooldown();
     showDialog(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) {
         Future<void> submit() async {
           if (controller.text.isEmpty) return;
@@ -644,9 +824,7 @@ class _FolderScreenState extends State<FolderScreen>
             Navigator.pop(context);
           } catch (e) {
             if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(e.toString())),
-            );
+            showErrorMessage(context, e);
           }
         }
 
@@ -683,6 +861,7 @@ class _FolderScreenState extends State<FolderScreen>
     final ClickCooldown cooldown = ClickCooldown();
     showDialog(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) {
         Future<void> submit() async {
           if (controller.text.isEmpty) return;
@@ -697,9 +876,7 @@ class _FolderScreenState extends State<FolderScreen>
             _openNewNote(note);
           } catch (e) {
             if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(e.toString())),
-            );
+            showErrorMessage(context, e);
           }
         }
 
@@ -760,7 +937,7 @@ class _FolderScreenState extends State<FolderScreen>
             } catch (e) {
               if (!dialogContext.mounted) return;
               setState(() => busy = false);
-              _showError(dialogContext, e);
+              showErrorMessage(dialogContext, e);
             }
           }
 

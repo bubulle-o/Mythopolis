@@ -445,8 +445,7 @@ class _DesignColumn extends StatelessWidget {
         label: 'Fiche',
         open: _manager(ManagedGraphism.sheet),
       ),
-      // Rubrique : rouleau, ruban et sceaux (les cartes n'ont plus de
-      // designs à gérer : une boussole, une couleur)
+      // Rubrique : rouleau, ruban et sceaux
       (
         icon: ObjectIcon(
           kind: ObjectKind.rubric,
@@ -455,6 +454,16 @@ class _DesignColumn extends StatelessWidget {
         ),
         label: 'Rubrique',
         open: _manager(ManagedGraphism.rubric),
+      ),
+      // Carte : le pied et ses globes
+      (
+        icon: ObjectIcon(
+          kind: ObjectKind.map,
+          style: newObjectStyle(ObjectKind.map)!,
+          size: _iconSize,
+        ),
+        label: 'Carte',
+        open: _manager(ManagedGraphism.map),
       ),
       (
         icon: ObjectIcon(
@@ -576,21 +585,6 @@ const double addIconSize = 80;
 /// Largeur d'une case de la fenêtre « Ajouter » (icône + nom).
 const double _addTileWidth = 120;
 
-// ---------- Mesures relevées sur add_menu_home.png (1012 × 1144) ----------
-
-/// Taille de l'image add_menu_home.png, en pixels (pour garder ses
-/// proportions à l'écran).
-const Size _addHomeImage = Size(1012, 1144);
-
-/// Zone où l'on place le contenu (titre + choix) dans add_menu_home.png,
-/// en FRACTIONS de l'image (0 = bord gauche / haut, 1 = bord droit / bas) :
-/// le fond sombre, sans les petits carrés dorés des coins (ils avancent
-/// jusqu'à x ≈ 120 et y ≈ 115 px).
-const Rect _addHomeArea = Rect.fromLTRB(0.13, 0.11, 0.87, 0.89);
-
-/// Largeur maximale de la fenêtre avec image de fond, en px.
-const double _addHomeMaxWidth = 420;
-
 /// Fenêtre « Ajouter », au milieu de l'écran (bouton + de l'accueil et
 /// des dossiers).
 /// - en haut : le titre « Ajouter », souligné ;
@@ -599,17 +593,14 @@ const double _addHomeMaxWidth = 420;
 /// [rowLengths] : nombre de choix sur chaque ligne (ex. [2, 3] : 2 sur
 /// la 1re ligne, 3 sur la 2e) ; null = 2 par ligne. Chaque ligne est
 /// centrée.
-/// [background] : nom d'une image du thème (ex. 'add_menu_home.png',
-/// voir themedAsset) qui sert de fenêtre ; le contenu est placé dans son
-/// cadre (zone [_addHomeArea]). null = le cadre des menus (bord doré,
-/// fond sombre, voir MenuFrame), à la taille du contenu.
+/// Le cadre doré est dessiné par le code, à la taille du contenu (voir
+/// AddFrame dans menu_frame.dart).
 /// Retourne la valeur du choix cliqué (null si fermée sans choix, en
 /// cliquant à côté).
 Future<T?> showAddDialog<T>(
   BuildContext context,
   List<AddChoice<T>> choices, {
   List<int>? rowLengths,
-  String? background,
 }) {
   // Les choix, découpés en lignes ([rowLengths], ou 2 par ligne)
   final List<List<AddChoice<T>>> rows = [];
@@ -626,7 +617,7 @@ Future<T?> showAddDialog<T>(
   return showDialog<T>(
     context: context,
     builder: (dialogContext) {
-      // Le contenu : titre + choix (le même avec ou sans image de fond)
+      // Le contenu : titre + choix
       final Widget content = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -650,82 +641,19 @@ Future<T?> showAddDialog<T>(
         ],
       );
 
-      // Pas d'image : le cadre des menus, à la taille du contenu
-      if (background == null) {
-        return FramedDialog.custom(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: content,
-          ),
-        );
-      }
-
-      // Avec image : la fenêtre a les proportions de l'image
-      return _ImageAddDialog(background: background, child: content);
+      return Dialog(
+        // Pas de fond ni d'ombre : c'est AddFrame qui dessine la fenêtre
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        // Tout (cadre compris) rétrécit si l'écran est trop petit, mais
+        // n'est jamais agrandi
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: AddFrame(child: content),
+        ),
+      );
     },
   );
-}
-
-/// Fenêtre « Ajouter » dessinée par une image (ex. add_menu_home.png,
-/// cadre doré déjà dessiné) : l'image en fond, [child] centré dans son
-/// cadre (zone [_addHomeArea]).
-class _ImageAddDialog extends StatelessWidget {
-  /// Nom de l'image dans le dossier du thème (voir themedAsset).
-  final String background;
-
-  /// Le contenu (titre + choix).
-  final Widget child;
-
-  const _ImageAddDialog({required this.background, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final AppTheme theme = context.read<SettingsProvider>().appTheme;
-
-    // Largeur : 420 px au plus, sans dépasser l'écran (90 % de sa
-    // largeur, et de sa hauteur une fois convertie en largeur)
-    final Size screen = MediaQuery.sizeOf(context);
-    final double ratio = _addHomeImage.width / _addHomeImage.height;
-    double width = _addHomeMaxWidth;
-    if (width > screen.width * 0.9) width = screen.width * 0.9;
-    if (width > screen.height * 0.9 * ratio) width = screen.height * 0.9 * ratio;
-    final double height = width / ratio;
-
-    return Dialog(
-      // Pas de fond ni d'ombre : c'est l'image qui fait la fenêtre
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      shadowColor: Colors.transparent,
-      child: SizedBox(
-        width: width,
-        height: height,
-        child: Stack(
-          children: [
-            // ── Le fond : l'image entière ──
-            Positioned.fill(
-              child: Image.asset(
-                themedAsset(background, theme),
-                fit: BoxFit.fill,
-                // Décodée à la taille affichée (voir decodeWidth)
-                cacheWidth: decodeWidth(context, width),
-              ),
-            ),
-            // ── Le contenu, centré dans le cadre ──
-            Positioned(
-              left: _addHomeArea.left * width,
-              top: _addHomeArea.top * height,
-              width: _addHomeArea.width * width,
-              height: _addHomeArea.height * height,
-              // Rétréci si la fenêtre est petite (petit écran), jamais agrandi
-              child: Center(
-                child: FittedBox(fit: BoxFit.scaleDown, child: child),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// Une tuile de la fenêtre « Ajouter » : l'icône blanche, le nom en

@@ -5,6 +5,7 @@ import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/services/scene_service.dart';
 import 'package:mythopolis/services/timeline_rules.dart';
 import 'package:mythopolis/services/timeline_service.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -86,6 +87,8 @@ Future<void> showSceneTimelines(BuildContext context, Scene scene) async {
   final List<Timeline> timelines = await TimelineService().getAllTimelines();
   final Map<String, String> groupOf = await TimelineRules.groups();
   final Set<String> checked = {...await SceneService().getTimelineIds(scene.id)};
+  // Tutoriel masqué : sa frise n'est proposée que si elle est déjà cochée
+  timelines.removeWhere((t) => !isOffered(t.id) && !checked.contains(t.id));
   if (!context.mounted) return;
 
   final bool? confirmed = await showDialog<bool>(

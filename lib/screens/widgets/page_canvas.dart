@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/confirm_delete_dialog.dart';
 import 'package:mythopolis/screens/widgets/image_not_found.dart';
 import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/screens/widgets/background_crop_dialog.dart';
@@ -36,6 +37,7 @@ import 'package:mythopolis/utils/rating_images.dart';
 import 'package:mythopolis/utils/route_observer.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/error_message.dart';
 import 'package:provider/provider.dart';
 
 /// Pilote le zoom d'un PageCanvas depuis l'extérieur (boutons de zoom
@@ -443,7 +445,7 @@ class PageCanvasState extends State<PageCanvas> with RouteAware {
         return Listener(
           onPointerSignal: _onPointerSignal,
           // Clic molette : début / suite / fin du déplacement de la vue
-          // (setState : le curseur "main fermée" s'affiche / disparaît)
+          // (setState : le curseur "quatre flèches" s'affiche / disparaît)
           onPointerDown: (event) {
             if (event.buttons & kMiddleMouseButton != 0) {
               setState(() => _isPanningView = true);
@@ -456,7 +458,7 @@ class PageCanvasState extends State<PageCanvas> with RouteAware {
           onPointerCancel: (_) => _stopPanningView(),
           child: MouseRegion(
             cursor: _isPanningView
-                ? SystemMouseCursors.grabbing
+                ? SystemMouseCursors.move
                 : MouseCursor.defer,
             child: ClipRect(
               child: Stack(
@@ -829,7 +831,7 @@ class PageCanvasState extends State<PageCanvas> with RouteAware {
 
   /// Choisir (ou changer) la photo d'une zone :
   /// explorateur → recadrage dans la forme de la zone → enregistrement
-  /// (recadrée, compressée à 1,5× la taille de la zone, découpée selon la forme).
+  /// (recadrée, compressée à 1,5× la taille de la zone).
   Future<void> _pickPhoto(PhotoZone zone) async {
     final String? shapePath = zone.shapePath;
     if (shapePath == null) return;
@@ -860,7 +862,7 @@ class PageCanvasState extends State<PageCanvas> with RouteAware {
 
     setState(() => _isProcessingPhoto = true);
     await _runSafely(() => photoZoneProvider.setPhoto(
-          zone.id, file.path, crop, targetWidth, targetHeight, shape.bytes));
+          zone.id, file.path, crop, targetWidth, targetHeight));
     if (mounted) setState(() => _isProcessingPhoto = false);
   }
 
@@ -1075,8 +1077,16 @@ class PageCanvasState extends State<PageCanvas> with RouteAware {
     });
   }
 
-  /// Supprime une zone, quel que soit son type.
+  /// Supprime une zone, quel que soit son type, après confirmation (clic
+  /// droit et touche Suppr passent tous les deux ici).
   Future<void> _deleteZone(String id) async {
+    final bool confirmed = await confirmDelete(
+      context,
+      title: 'Supprimer cette zone ?',
+      message: 'Son contenu et ses réglages seront perdus. Cette action est irréversible.',
+    );
+    if (!confirmed || !mounted) return;
+
     final textZoneProvider = context.read<TextZoneProvider>();
     final photoZoneProvider = context.read<PhotoZoneProvider>();
     final ratingZoneProvider = context.read<RatingZoneProvider>();
@@ -1215,17 +1225,28 @@ class PageCanvasState extends State<PageCanvas> with RouteAware {
   /// TextZoneProvider.saveContent).
   /// Dans la template, le contenu d'une zone de texte EST son placeholder :
   /// on enregistre les deux, pour que les fiches retrouvent son design.
+  /// Si ça échoue, le provider garde le texte : nouvel essai en quittant la
+  /// fiche (voir SheetScreen).
   Future<void> _saveTextZoneContent(String id, String json) async {
     final textZoneProvider = context.read<TextZoneProvider>();
     final bool isTemplatePlaceholder = _isTemplate &&
         textZoneProvider.getTextZones().any((zone) => zone.id == id && !zone.isLocked);
-    await _runSafely(
-      () => textZoneProvider.saveContent(
+    try {
+      await textZoneProvider.saveContent(
         id: id,
         content: json,
         placeholder: isTemplatePlaceholder ? json : null,
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      // On enlève le message précédent : sinon, un message par lettre tapée
+      // s'ajouterait à la file
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text("Le texte n'a pas pu être enregistré. ${errorMessage(e)}"),
+        ));
+    }
   }
 
   //////////////////////////////////////////////////////
@@ -1586,10 +1607,7 @@ class PageCanvasState extends State<PageCanvas> with RouteAware {
     try {
       await action();
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) showErrorMessage(context, e);
     }
   }
 }

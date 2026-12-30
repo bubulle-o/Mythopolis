@@ -6,6 +6,7 @@ import 'package:mythopolis/screens/widgets/image_crop_dialog.dart';
 import 'package:mythopolis/services/note_service.dart';
 import 'package:mythopolis/services/scene_service.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -50,7 +51,7 @@ Future<String?> pickAndCropImage(BuildContext context) async {
     return await NoteService().importNoteImage(file.path, crop);
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      showErrorMessage(context, e);
     }
     return null;
   }

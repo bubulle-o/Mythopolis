@@ -19,11 +19,15 @@ import 'package:mythopolis/utils/icon_textures.dart';
 /// Avec [allowTextures] : une ligne de ronds en haut (doré, marbre clair,
 /// marbre sombre : voir IconTextures) ; un clic retourne Color(valeur de
 /// la texture) (icônes, et couleur du texte / du fond dans les textes).
+/// Avec [allowTransparent] (en plus de [allowTextures]) : un rond gris barré
+/// au bout de cette ligne, qui retourne aussi [kNoColor] (fond transparent
+/// d'une icône de carte ou d'un pin).
 class ColorChoiceDialog extends StatefulWidget {
   final String title;
   final Color initial;
   final bool allowReset;
   final bool allowTextures;
+  final bool allowTransparent;
 
   const ColorChoiceDialog({
     super.key,
@@ -31,20 +35,23 @@ class ColorChoiceDialog extends StatefulWidget {
     required this.initial,
     this.allowReset = false,
     this.allowTextures = false,
+    this.allowTransparent = false,
   });
 
   static Future<Color?> show(BuildContext context,
       {required String title,
       required Color initial,
       bool allowReset = false,
-      bool allowTextures = false}) {
+      bool allowTextures = false,
+      bool allowTransparent = false}) {
     return showDialog<Color>(
       context: context,
       builder: (context) => ColorChoiceDialog(
           title: title,
           initial: initial,
           allowReset: allowReset,
-          allowTextures: allowTextures),
+          allowTextures: allowTextures,
+          allowTransparent: allowTransparent),
     );
   }
 
@@ -101,6 +108,16 @@ class _ColorChoiceDialogState extends State<ColorChoiceDialog> {
                           customBorder: const CircleBorder(),
                           child: TextureSwatch(texture: texture, size: 32),
                         ),
+                      ),
+                    ),
+                  // Fond transparent (seulement si demandé)
+                  if (widget.allowTransparent)
+                    Tooltip(
+                      message: 'Transparent',
+                      child: InkWell(
+                        onTap: () => Navigator.pop(context, kNoColor),
+                        customBorder: const CircleBorder(),
+                        child: const TransparentDot(size: 32),
                       ),
                     ),
                 ],
@@ -181,6 +198,16 @@ Color? parseColorCode(String text) {
   if (code.length != 6) return null;
   final int? value = int.tryParse(code, radix: 16);
   return value == null ? null : Color(0xFF000000 | value);
+}
+
+/// Rond gris barré : « transparent » (voir [kNoColor]).
+class TransparentDot extends StatelessWidget {
+  final double size;
+
+  const TransparentDot({super.key, this.size = 30});
+
+  @override
+  Widget build(BuildContext context) => Icon(Icons.block, size: size, color: Colors.grey);
 }
 
 /// Rond rempli d'une texture d'icône (doré, marbre…).

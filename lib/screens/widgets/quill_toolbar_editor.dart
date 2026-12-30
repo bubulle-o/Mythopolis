@@ -12,6 +12,8 @@ import 'package:mythopolis/providers/settings_provider.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/icon_textures.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 //////////////////////////////////////////////////////
 //              WIDGET RÉUTILISABLE                 //
@@ -467,7 +469,6 @@ class _QuillToolbarState extends State<QuillToolbar> {
     'Audiowide': 'Audiowide',
     'Lexend': 'Lexend',
     'Balans': 'Balans',
-    'Balans Line': 'BalansLine',
     'CAT Altenglisch': 'CATAltenglisch',
   };
 
@@ -515,7 +516,11 @@ class _QuillToolbarState extends State<QuillToolbar> {
   /// Ouvre un dialog pour choisir la cible d'un lien interne
   /// (dossier, note ou fiche) et son texte affiché, puis l'insère.
   void _showLinkPicker(BuildContext context) async {
-    final List<ObjectNode> tree = await loadObjectTree(context, withScenes: true);
+    // (Sans les objets du tutoriel s'il est masqué)
+    final List<ObjectNode> tree = [
+      for (final ObjectNode node in await loadObjectTree(context, withScenes: true))
+        if (isOffered(node.id)) node,
+    ];
     if (!context.mounted) return;
     final TextEditingController nameController = TextEditingController();
     String selectedId = '';
@@ -557,7 +562,7 @@ class _QuillToolbarState extends State<QuillToolbar> {
                 } catch (e) {
                   ScaffoldMessenger.of(
                     dialogContext,
-                  ).showSnackBar(SnackBar(content: Text(e.toString())));
+                  ).showSnackBar(SnackBar(content: Text(errorMessage(e))));
                 }
               },
               child: const Text('Insérer'),

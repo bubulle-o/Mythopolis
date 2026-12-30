@@ -20,6 +20,8 @@ import 'package:path/path.dart' as p;
 /// Conséquence : on ne supprime jamais un fichier directement. On supprime
 /// d'abord la ligne en base, puis on appelle [releaseIfUnused], qui
 /// n'efface le fichier que si plus aucune page ni zone photo ne l'utilise.
+/// Une image dont une copie de secours a besoin est gardée aussi (voir
+/// DatabaseBackup.isImageInCopies).
 /// Tant qu'une ancienne base est de côté (voir DatabaseBackup), RIEN n'est
 /// effacé : elle utilise peut-être cette image. Le ménage du démarrage s'en
 /// chargera quand elle ne sera plus là.
@@ -60,6 +62,7 @@ class FileStore {
     if (path == null) return;
     if (await DatabaseBackup.hasSetAsideDatabase()) return;
     if (await isUsed(path)) return;
+    if (await DatabaseBackup.isImageInCopies(path)) return;
     final File file = File(path);
     if (await file.exists()) await file.delete();
   }
@@ -114,6 +117,7 @@ class FileStore {
       if (used.contains(path)) continue; // encore utilisé ailleurs
       final String name = p.basename(path);
       if (contents.any((content) => content.contains(name))) continue; // dans une note
+      if (await DatabaseBackup.isImageInCopies(path)) continue;
       final File file = File(path);
       if (await file.exists()) await file.delete();
     }

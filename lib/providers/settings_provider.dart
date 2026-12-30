@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 
@@ -37,6 +38,7 @@ class SettingsProvider extends ChangeNotifier {
       orElse: () => SortMode.category,
     );
     showTutorial = prefs.getBool(_tutorialKey) ?? true;
+    isTutorialHidden = !showTutorial;
   }
 
 
@@ -98,6 +100,7 @@ class SettingsProvider extends ChangeNotifier {
   /// Montre ou masque le tutoriel, le mémorise et notifie l'UI.
   Future<void> setShowTutorial(bool show) async {
     showTutorial = show;
+    isTutorialHidden = !show; // (pour les listes de choix : voir isOffered)
     notifyListeners();
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_tutorialKey, show);

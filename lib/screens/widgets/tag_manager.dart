@@ -7,6 +7,7 @@ import 'package:mythopolis/screens/widgets/tag_pill.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
 import 'package:mythopolis/utils/icon_textures.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -23,6 +24,25 @@ Future<void> showTagManager(BuildContext context) {
     context: context,
     builder: (_) => const _TagManagerDialog(),
   );
+}
+
+/// Fenêtre « Nouvelle étiquette » (nom + couleur). Retourne l'étiquette
+/// créée, ou null si on annule. Sert ici, et dans « Ajouter une étiquette »
+/// (menu du clic gauche, voir object_info_menu.dart).
+Future<Tag?> showCreateTagDialog(BuildContext context) async {
+  Tag? created;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false, // un clic à côté ne perd pas la saisie
+    builder: (_) => _TagEditDialog(
+      title: 'Nouvelle étiquette',
+      confirm: 'Créer',
+      initialName: '',
+      initialColor: Tag.defaultColor,
+      onSubmit: (name, color) async => created = await TagService().createTag(name, color),
+    ),
+  );
+  return created;
 }
 
 class _TagManagerDialog extends StatefulWidget {
@@ -45,16 +65,7 @@ class _TagManagerDialogState extends State<_TagManagerDialog> {
 
   /// « + Nouvelle étiquette » : fenêtre nom + couleur.
   Future<void> _create() async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _TagEditDialog(
-        title: 'Nouvelle étiquette',
-        confirm: 'Créer',
-        initialName: '',
-        initialColor: Tag.defaultColor,
-        onSubmit: (name, color) => TagService().createTag(name, color),
-      ),
-    );
+    await showCreateTagDialog(context);
     _reload();
   }
 
@@ -93,6 +104,7 @@ class _TagManagerDialogState extends State<_TagManagerDialog> {
   Future<void> _edit(Tag tag) async {
     await showDialog<void>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (_) => _TagEditDialog(
         title: "Modifier l'étiquette",
         confirm: 'Enregistrer',
@@ -199,8 +211,8 @@ class _TagManagerDialogState extends State<_TagManagerDialog> {
 /// - la couleur : un rond, qui ouvre la fenêtre de couleur (toutes les
 ///   couleurs, plus le doré et les marbres) ;
 /// - l'aperçu de la pastille, qui change en direct.
-/// [onSubmit] reçoit le nom et la couleur ; une erreur (nom vide, déjà
-/// pris) est affichée et la fenêtre reste ouverte.
+/// [onSubmit] reçoit le nom et la couleur ; une erreur (nom vide, ou déjà
+/// pris avec la même couleur) est affichée et la fenêtre reste ouverte.
 class _TagEditDialog extends StatefulWidget {
   final String title;
   final String confirm;
@@ -242,7 +254,11 @@ class _TagEditDialogState extends State<_TagEditDialog> {
   /// Rond de couleur : fenêtre de couleur (avec les textures).
   Future<void> _pickColor() async {
     final int? color = await pickIconColor(context, title: 'Couleur', current: _color);
-    if (color != null && mounted) setState(() => _color = color);
+    if (color == null || !mounted) return;
+    setState(() {
+      _color = color;
+      _error = null; // l'erreur venait peut-être de la couleur
+    });
   }
 
   /// Bouton [confirm] (ou Entrée) : enregistre, ou affiche l'erreur.
@@ -252,7 +268,7 @@ class _TagEditDialogState extends State<_TagEditDialog> {
       await widget.onSubmit(_controller.text, _color);
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => _error = errorMessage(e));
     }
   }
 

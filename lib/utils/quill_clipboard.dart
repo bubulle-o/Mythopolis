@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_quill/flutter_quill.dart';
+import 'package:flutter_quill/quill_delta.dart'; // Delta, Operation
 
 //////////////////////////////////////////////////////
 //              COPIER-COLLER (QUILL)               //
@@ -31,6 +32,78 @@ const QuillControllerConfig appQuillControllerConfig = QuillControllerConfig(
     enableExternalRichPaste: false,
   ),
 );
+
+
+//////////////////////////////////////////////////////
+//              TEXTES SANS IMAGE                   //
+//////////////////////////////////////////////////////
+
+// Pourquoi ce controller :
+// seules les notes et les scènes savent afficher une image DANS un texte.
+// Un passage copié dans une note emporte ses images : collé dans une
+// rubrique, une fiche, une épingle…, il ferait planter l'éditeur.
+
+/// Un QuillController qui n'accepte que du texte (mis en forme) : au
+/// collage, les images sont retirées et le texte reste. À utiliser partout,
+/// sauf dans les notes et les scènes.
+class TextOnlyQuillController extends QuillController {
+  TextOnlyQuillController({
+    required super.document,
+    required super.selection,
+    super.onReplaceText,
+    super.readOnly,
+  }) : super(config: appQuillControllerConfig); // copier-coller sous Windows
+
+  /// Le caractère invisible qui tient la place d'une image dans un texte.
+  static const String _imageMark = '\uFFFC';
+
+  /// Tout ce qui est tapé ou collé passe par ici : [data] est du texte
+  /// simple, du texte mis en forme (Delta) ou une image seule (Embeddable).
+  @override
+  void replaceText(
+    int index,
+    int len,
+    Object? data,
+    TextSelection? textSelection, {
+    bool ignoreFocus = false,
+    bool shouldNotifyListeners = true,
+  }) {
+    if (data is Embeddable) return; // une image seule : rien à coller
+
+    Object? kept = data;
+    TextSelection? cursor = textSelection;
+
+    if (data is Delta) {
+      // Texte mis en forme : on ne recopie que les morceaux de texte
+      final Delta textOnly = Delta();
+      for (final Operation part in data.toList()) {
+        if (part.data is String) textOnly.insert(part.data, part.attributes);
+      }
+      if (textOnly.isEmpty) return; // il n'y avait que des images
+      kept = textOnly;
+    } else if (data is String && data.contains(_imageMark)) {
+      // Texte simple : on enlève les marques, et on recule le curseur
+      // d'autant (il était prévu après le texte entier)
+      final String text = data.replaceAll(_imageMark, '');
+      if (text.isEmpty) return;
+      final int removed = data.length - text.length;
+      cursor = textSelection?.copyWith(
+        baseOffset: textSelection.baseOffset - removed,
+        extentOffset: textSelection.extentOffset - removed,
+      );
+      kept = text;
+    }
+
+    super.replaceText(
+      index,
+      len,
+      kept,
+      cursor,
+      ignoreFocus: ignoreFocus,
+      shouldNotifyListeners: shouldNotifyListeners,
+    );
+  }
+}
 
 
 //////////////////////////////////////////////////////

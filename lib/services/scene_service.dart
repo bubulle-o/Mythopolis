@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/models/scene.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/favorite_service.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
@@ -17,6 +18,7 @@ import 'package:mythopolis/services/scene_time_service.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/services/timeline_rules.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service des scènes, et des frises où elles sont (table
@@ -49,10 +51,11 @@ class SceneService {
   /// Les scènes du dossier [parentFolder], de A à Z.
   Future<List<Scene>> getScenesFromFolder(String parentFolder) async {
     final db = await DatabaseHelper().database;
+    final folder = FavoriteService.inFolder(parentFolder);
     final rows = await db.query('scenes',
         columns: _listColumns,
-        where: 'parentFolder = ?',
-        whereArgs: [parentFolder],
+        where: folder.where,
+        whereArgs: folder.args,
         orderBy: 'name COLLATE NOCASE');
     return rows.map(Scene.fromMap).toList();
   }
@@ -60,9 +63,8 @@ class SceneService {
   /// Toutes les scènes (recherche, liens internes), de A à Z.
   Future<List<Scene>> getAllScenes() async {
     final db = await DatabaseHelper().database;
-    final rows =
-        await db.query('scenes', columns: _listColumns, orderBy: 'name COLLATE NOCASE');
-    return rows.map(Scene.fromMap).toList();
+    final rows = await db.query('scenes', columns: _listColumns);
+    return sortRows(rows).map(Scene.fromMap).toList();
   }
 
   /// Les scènes de la frise [timelineId], de A à Z.
@@ -73,9 +75,8 @@ class SceneService {
       SELECT $columns FROM scenes
       JOIN sceneTimelines ON sceneTimelines.sceneId = scenes.id
       WHERE sceneTimelines.timelineId = ?
-      ORDER BY scenes.name COLLATE NOCASE
     ''', [timelineId]);
-    return rows.map(Scene.fromMap).toList();
+    return sortRows(rows).map(Scene.fromMap).toList();
   }
 
 

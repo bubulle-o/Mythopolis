@@ -26,6 +26,10 @@ constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
+// Ou sont retenues la taille et la place de la fenetre (voir SavePlacement).
+constexpr const wchar_t kPlacementRegKey[] = L"Software\\Mythopolis";
+constexpr const wchar_t kPlacementRegValue[] = L"WindowPlacement";
+
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
@@ -145,12 +149,60 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
+  RestorePlacement(window);
 
   return OnCreate();
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return ShowWindow(window_handle_,
+                    open_maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+}
+
+// ---------------------------------------------------------------------------
+// TAILLE ET PLACE DE LA FENETRE
+// (commentaires sans accents : le compilateur C++ de Windows les lit mal)
+// ---------------------------------------------------------------------------
+// Ecrites a la fermeture et relues au demarrage, dans le registre de Windows
+// (HKEY_CURRENT_USER\Software\Mythopolis, valeur "WindowPlacement").
+
+// Remet la fenetre (encore cachee) comme a la derniere fermeture. Rien de
+// retenu : elle garde sa taille de depart, et s'ouvrira agrandie.
+void Win32Window::RestorePlacement(HWND window) {
+  WINDOWPLACEMENT placement{};
+  DWORD size = sizeof(placement);
+  LSTATUS result = RegGetValueW(HKEY_CURRENT_USER, kPlacementRegKey,
+                                kPlacementRegValue, RRF_RT_REG_BINARY, nullptr,
+                                &placement, &size);
+  if (result != ERROR_SUCCESS || size != sizeof(placement) ||
+      placement.length != sizeof(placement) ||
+      IsRectEmpty(&placement.rcNormalPosition)) {
+    return;  // rien de retenu, ou illisible
+  }
+
+  // Agrandie, ou reduite dans la barre des taches alors qu'elle etait agrandie
+  open_maximized_ = placement.showCmd == SW_SHOWMAXIMIZED ||
+                    (placement.showCmd == SW_SHOWMINIMIZED &&
+                     (placement.flags & WPF_RESTORETOMAXIMIZED) != 0);
+
+  // Toujours cachee : c'est Show() qui la montre, quand son contenu est pret.
+  // (Ecran debranche depuis : Windows la ramene tout seul sur un ecran.)
+  placement.showCmd = SW_HIDE;
+  placement.flags = 0;
+  // Deux fois : en passant sur un ecran au zoom different, Windows change sa
+  // taille ; la 2e fois, elle y est deja et garde la bonne
+  SetWindowPlacement(window, &placement);
+  SetWindowPlacement(window, &placement);
+}
+
+// Retient la taille et la place de la fenetre. (rcNormalPosition : sa taille
+// quand elle n'est pas agrandie, meme si elle l'est en ce moment.)
+void Win32Window::SavePlacement(HWND window) {
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  if (!GetWindowPlacement(window, &placement)) return;
+  RegSetKeyValueW(HKEY_CURRENT_USER, kPlacementRegKey, kPlacementRegValue,
+                  REG_BINARY, &placement, sizeof(placement));
 }
 
 // static
@@ -180,6 +232,7 @@ Win32Window::MessageHandler(HWND hwnd,
                             LPARAM const lparam) noexcept {
   switch (message) {
     case WM_DESTROY:
+      SavePlacement(hwnd);  // retenue pour la prochaine ouverture
       window_handle_ = nullptr;
       Destroy();
       if (quit_on_close_) {

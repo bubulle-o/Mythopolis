@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/services/zone_order_service.dart';
-import 'dart:typed_data';
-
 import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/models/photo_zone.dart';
 import 'package:mythopolis/services/photo_zone_service.dart';
@@ -104,16 +102,15 @@ class PhotoZoneProvider extends ChangeNotifier {
     await _reload();
   }
 
-  /// Met une photo (recadrée, compressée, découpée selon la forme) dans la zone.
+  /// Met une photo (recadrée, compressée) dans la zone.
   Future<void> setPhoto(
     String zoneId,
     String sourcePath,
     CropArea crop,
     int targetWidth,
     int targetHeight,
-    Uint8List shapeMask,
   ) async {
-    await _service.setPhoto(zoneId, sourcePath, crop, targetWidth, targetHeight, shapeMask);
+    await _service.setPhoto(zoneId, sourcePath, crop, targetWidth, targetHeight);
     await _reload();
   }
 

@@ -4,6 +4,7 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/name_check.dart';
 import 'package:mythopolis/services/page_service.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service responsable des opérations CRUD sur les templates de FICHE.
@@ -169,8 +170,7 @@ class SheetTemplateService {
   /// Retourne tous les templates, triés par nom.
   Future<List<SheetTemplate>> getAllTemplates() async {
     final db = await DatabaseHelper().database;
-    List<Map<String, Object?>> maps =
-        await db.rawQuery('SELECT * FROM templates ORDER BY name ASC');
-    return maps.map((data) => SheetTemplate.fromMap(data)).toList();
+    final rows = await db.query('templates');
+    return sortRows(rows).map((data) => SheetTemplate.fromMap(data)).toList();
   }
 }

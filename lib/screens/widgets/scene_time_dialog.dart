@@ -4,6 +4,7 @@ import 'package:mythopolis/models/scene_time.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/scene_date_fields.dart';
 import 'package:mythopolis/services/calendar_link_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -103,7 +104,7 @@ class _SceneTimeDialogState extends State<SceneTimeDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _refusal = e.toString().replaceFirst('Exception: ', '');
+        _refusal = errorMessage(e);
       });
     }
   }

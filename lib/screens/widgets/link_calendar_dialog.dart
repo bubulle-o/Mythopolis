@@ -4,6 +4,7 @@ import 'package:mythopolis/models/calendar_link.dart';
 import 'package:mythopolis/screens/widgets/calendar_date_fields.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/services/calendar_link_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -63,7 +64,7 @@ class _LinkCalendarDialogState extends State<LinkCalendarDialog> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

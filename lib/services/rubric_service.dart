@@ -7,6 +7,7 @@ import 'package:mythopolis/models/icon_style.dart';
 import 'package:mythopolis/models/rubric.dart';
 import 'package:mythopolis/models/rubric_row.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/favorite_service.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
@@ -15,6 +16,7 @@ import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -149,8 +151,9 @@ class RubricService {
   /// Rubriques d'un dossier, triées par nom (sans leurs valeurs).
   Future<List<Rubric>> getRubricsFromFolder(String parentFolder) async {
     final db = await DatabaseHelper().database;
+    final folder = FavoriteService.inFolder(parentFolder);
     final rows = await db.query('rubrics',
-        where: 'parentFolder = ?', whereArgs: [parentFolder], orderBy: 'name ASC');
+        where: folder.where, whereArgs: folder.args, orderBy: 'name ASC');
     return rows.map(Rubric.fromMap).toList();
   }
 
@@ -158,8 +161,8 @@ class RubricService {
   /// leurs valeurs.
   Future<List<Rubric>> getAllRubrics() async {
     final db = await DatabaseHelper().database;
-    final rows = await db.query('rubrics', orderBy: 'name ASC');
-    return rows.map(Rubric.fromMap).toList();
+    final rows = await db.query('rubrics');
+    return sortRows(rows).map(Rubric.fromMap).toList();
   }
 
 
@@ -234,9 +237,9 @@ class RubricService {
   /// Champ Photo : met la photo [sourcePath] dans le champ [fieldId] de la
   /// rubrique [rubricId] ([rowId] : la ligne, pour une case de tableau).
   /// Comme pour les zones photo des fiches : recadrée
-  /// selon [crop], compressée à [targetWidth] × [targetHeight], découpée
-  /// selon la forme [shapeMask] (hors forme = transparent), enregistrée
-  /// dans le stockage partagé. Retourne le chemin de la photo.
+  /// selon [crop], compressée à [targetWidth] × [targetHeight], enregistrée
+  /// en rectangle dans le stockage partagé (la forme est découpée à
+  /// l'affichage, voir PhotoInShape). Retourne le chemin de la photo.
   /// L'ancienne photo est libérée une fois la base à jour.
   Future<String> setPhoto(
     String rubricId,
@@ -244,18 +247,15 @@ class RubricService {
     String sourcePath,
     CropArea crop,
     int targetWidth,
-    int targetHeight,
-    Uint8List shapeMask, {
+    int targetHeight, {
     String? rowId,
   }) async {
     final String? oldPath = (await getValues(rubricId))[Rubric.valueKey(fieldId, rowId)];
 
     // Traitement lourd dans un isolate (l'interface ne se fige pas)
     final Uint8List bytes = await File(sourcePath).readAsBytes();
-    final EncodedImage? image = await Isolate.run(() => processImage(
-          bytes, crop, targetWidth, targetHeight,
-          shapeMask: shapeMask,
-        ));
+    final EncodedImage? image =
+        await Isolate.run(() => processImage(bytes, crop, targetWidth, targetHeight));
     if (image == null) throw Exception("Impossible de lire l'image sélectionnée.");
 
     final String newPath = await FileStore.save(image.bytes, FileStore.photosFolder, image.extension);

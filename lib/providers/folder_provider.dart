@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../models/folder.dart';
 import '../models/icon_style.dart';
+import '../services/duplicate_service.dart';
 import '../services/folder_service.dart';
 
 
@@ -51,7 +52,7 @@ class FolderProvider extends ChangeNotifier {
   }
 
   /// Renomme ou déplace un dossier, puis recharge les deux parents concernés.
-  /// [newParentFolder] : le parent voulu ; null = la racine (« Bureau »).
+  /// [newParentFolder] : le parent voulu ; null = la racine (« Accueil »).
   /// Pour un simple renommage, passer le parent actuel.
   Future<void> changeFolder(String id, String? name, String? newParentFolder) async {
     Folder old = await _service.loadFolder(id);
@@ -66,6 +67,13 @@ class FolderProvider extends ChangeNotifier {
   /// recharge son parent.
   Future<void> setIconStyle(Folder folder, IconStyle style) async {
     await _service.setIconStyle(folder.id, style);
+    await loadFolders(folder.parentFolder);
+  }
+
+  /// Copie un dossier et tout son contenu au même endroit (voir
+  /// DuplicateService), puis recharge son parent.
+  Future<void> duplicateFolder(Folder folder) async {
+    await DuplicateService().duplicateFolder(folder.id);
     await loadFolders(folder.parentFolder);
   }
 

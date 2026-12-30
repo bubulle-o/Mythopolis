@@ -16,6 +16,8 @@ import 'package:mythopolis/services/calendar_service.dart';
 import 'package:mythopolis/services/rubric_template_service.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:provider/provider.dart';
 
 //////////////////////////////////////////////////////
@@ -25,9 +27,6 @@ import 'package:provider/provider.dart';
 // Fenêtres simples (AlertDialog Flutter) : l'apparence définitive viendra
 // plus tard. Si l'action échoue (ex. nom vide), le message s'affiche dans
 // la fenêtre, qui reste ouverte.
-
-/// Texte d'une erreur, sans le préfixe « Exception: ».
-String _messageOf(Object error) => error.toString().replaceFirst('Exception: ', '');
 
 
 //////////////////////////////////////////////////////
@@ -48,6 +47,7 @@ Future<void> showRubricNameDialog(
 }) {
   return showDialog<void>(
     context: context,
+    barrierDismissible: false, // un clic à côté ne perd pas la saisie
     builder: (_) => _NameDialog(
       title: title,
       hint: hint,
@@ -96,7 +96,7 @@ class _NameDialogState extends State<_NameDialog> {
       await widget.onSubmit(_controller.text);
       if (mounted) Navigator.pop(context); // réussi : on ferme
     } catch (e) {
-      if (mounted) setState(() { _error = _messageOf(e); _busy = false; });
+      if (mounted) setState(() { _error = errorMessage(e); _busy = false; });
     }
   }
 
@@ -153,6 +153,7 @@ Future<void> showRubricFieldDialog(
 }) {
   return showDialog<void>(
     context: context,
+    barrierDismissible: false, // un clic à côté ne perd pas la saisie
     builder: (_) => _FieldDialog(initial: initial, onSubmit: onSubmit),
   );
 }
@@ -200,7 +201,11 @@ class _FieldDialogState extends State<_FieldDialog> {
 
   /// Lit la liste des calendriers (pour un champ Date).
   Future<void> _loadCalendars() async {
-    final List<Calendar> calendars = await CalendarService().getAllCalendars();
+    // (Tutoriel masqué : son calendrier n'est proposé que s'il est déjà choisi)
+    final List<Calendar> calendars = [
+      for (final Calendar calendar in await CalendarService().getAllCalendars())
+        if (isOffered(calendar.id, current: widget.initial?.calendarId)) calendar,
+    ];
     if (!mounted) return;
     setState(() {
       _calendars = calendars;
@@ -266,7 +271,7 @@ class _FieldDialogState extends State<_FieldDialog> {
       ));
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() { _error = _messageOf(e); _busy = false; });
+      if (mounted) setState(() { _error = errorMessage(e); _busy = false; });
     }
   }
 
@@ -578,6 +583,7 @@ Future<void> showChoiceDialog(
 }) {
   return showDialog<void>(
     context: context,
+    barrierDismissible: false, // un clic à côté ne perd pas la saisie
     builder: (_) => _ChoiceDialog(
       isNew: isNew,
       initialLabel: initialLabel,
@@ -653,7 +659,7 @@ class _ChoiceDialogState extends State<_ChoiceDialog> {
       await widget.onSubmit(_label.text, _newImage, _removeImage);
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() { _error = _messageOf(e); _busy = false; });
+      if (mounted) setState(() { _error = errorMessage(e); _busy = false; });
     }
   }
 

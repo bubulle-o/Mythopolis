@@ -8,6 +8,7 @@ import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/models/icon_style.dart';
 import 'package:mythopolis/models/note.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/favorite_service.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
@@ -232,7 +233,8 @@ class NoteService {
 
   /// Nouvelle bannière à partir de l'image [sourcePath] et de la zone
   /// [crop] choisie dans l'outil de recadrage :
-  /// - l'image d'origine est copiée telle quelle (pour « Recadrer » plus tard) ;
+  /// - l'image d'origine est gardée entière (pour « Recadrer » plus tard),
+  ///   allégée si besoin (voir lightenOriginal) ;
   /// - la version recadrée est enregistrée en 2400 × 300 px (8:1), JPEG
   ///   ou PNG selon la transparence.
   /// Les anciennes images sont libérées ensuite.
@@ -259,12 +261,18 @@ class NoteService {
       String sourcePath, CropArea crop) async {
     final Uint8List bytes = await File(sourcePath).readAsBytes();
 
-    // 1. Image d'origine, gardée avec son format (extension) d'origine
-    String extension = p.extension(sourcePath).replaceFirst('.', '').toLowerCase();
-    if (extension.isEmpty) extension = 'jpg';
-    final String original = await FileStore.save(bytes, FileStore.bannersFolder, extension);
+    // 1. Image d'origine, allégée (dans un isolate : l'écran ne se fige pas)
+    final String found = p.extension(sourcePath).replaceFirst('.', '').toLowerCase();
+    final String extension = found.isEmpty ? 'jpg' : found;
+    final EncodedImage? light = await Isolate.run(
+      () => lightenOriginal(bytes, extension, kBannerOriginalMaxSide),
+    );
+    if (light == null) throw Exception("Impossible de lire l'image");
+    final String original =
+        await FileStore.save(light.bytes, FileStore.bannersFolder, light.extension);
 
-    // 2. Version recadrée
+    // 2. Version recadrée, à partir de l'image choisie ([crop] est mesuré
+    //    sur elle, pas sur la version allégée)
     return (original: original, cropped: await saveCroppedBanner(bytes, crop));
   }
 
@@ -365,8 +373,9 @@ class NoteService {
   /// [_listColumns]).
   Future<List<Note>> getNotesFromFolder(String parentFolder) async {
     final db = await DatabaseHelper().database;
+    final folder = FavoriteService.inFolder(parentFolder);
     List<Map<String, Object?>> maps = await db.rawQuery(
-        'SELECT $_listColumns FROM notes WHERE parentFolder = ?', [parentFolder]);
+        'SELECT $_listColumns FROM notes WHERE ${folder.where}', folder.args);
     return maps.map((data) => Note.fromMap(data)).toList();
   }
 

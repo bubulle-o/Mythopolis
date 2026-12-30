@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/calendar.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/services/calendar_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -21,6 +22,7 @@ class CreateCalendarDialog extends StatefulWidget {
   /// Ouvre la fenêtre. Retourne le calendrier créé (null si annulé).
   static Future<Calendar?> show(BuildContext context) => showDialog<Calendar>(
         context: context,
+        barrierDismissible: false, // un clic à côté ne perd pas la saisie
         builder: (context) => const CreateCalendarDialog(),
       );
 
@@ -143,7 +145,7 @@ class _CreateCalendarDialogState extends State<CreateCalendarDialog> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

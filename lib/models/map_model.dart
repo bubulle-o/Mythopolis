@@ -20,10 +20,8 @@ class MapModel {
   /// Dernière modification (création, ouverture), en millisecondes
   /// depuis 1970 : sert au tri.
   int lastModified;
-  /// Icône : une boussole (icône Flutter, voir object_icons.dart) d'une
-  /// seule couleur. [iconDesign] ne sert pas (pas de designs pour les
-  /// cartes) ; [iconColors] = [la couleur de la boussole] (couleur ou
-  /// texture).
+  /// Icône : le nom du design (« default » = le pied seul, voir
+  /// IconCatalog) et une couleur (ou texture) par couche coloriable.
   String iconDesign;
   List<int> iconColors;
 
@@ -31,8 +29,13 @@ class MapModel {
   /// du thème actif (voir default_icon_colors.dart).
   /// Une NOUVELLE carte reçoit ses vraies couleurs à la création
   /// (MapService.createMap), selon le thème de ce moment-là.
-  static const String defaultIconDesign = 'default';
+  /// (Le nom du design = celui de son image, map_Europe_et_Afrique_2x.png.)
+  static const String defaultIconDesign = 'Europe_et_Afrique';
   static const List<int> defaultIconColors = [];
+
+  /// Le pied sans globe : l'icône des cartes d'avant les globes. Elles la
+  /// gardent, mais on ne peut plus la choisir (voir IconCatalog.designs).
+  static const String standOnlyDesign = 'default';
 
   /// L'apparence de l'icône (design + couleurs), d'un bloc.
   IconStyle get iconStyle => IconStyle(iconDesign, iconColors);
@@ -70,7 +73,7 @@ class MapModel {
     };
   }
 
-  /// (Pas encore de design enregistré → design par défaut ; pas de
+  /// (Pas de design enregistré = ancienne carte → le pied seul ; pas de
   /// couleurs → liste vide, complétée à l'affichage.)
   static MapModel fromMap(Map<String, dynamic> data) {
     return MapModel(
@@ -82,7 +85,7 @@ class MapModel {
       imageHeight: data["imageHeight"],
       iconPath: data["iconPath"],
       lastModified: (data["lastModified"] as int?) ?? 0,
-      iconDesign: (data["iconDesign"] as String?) ?? defaultIconDesign,
+      iconDesign: (data["iconDesign"] as String?) ?? standOnlyDesign,
       iconColors: IconStyle.decodeColors(data["iconColors"]),
     );
   }

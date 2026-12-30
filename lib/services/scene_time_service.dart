@@ -9,6 +9,7 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/scene_time_rules.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/scene_dates.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Ce que l'encadré d'une scène montre de sa place dans le temps :
@@ -50,7 +51,6 @@ class SceneTimeService {
       SELECT timelines.* FROM timelines
       JOIN sceneTimelines ON sceneTimelines.timelineId = timelines.id
       WHERE sceneTimelines.sceneId = ?
-      ORDER BY timelines.name COLLATE NOCASE
     ''', [scene.id]);
 
     // Les positions où la scène est écrite en premier, et celles où elle est
@@ -81,11 +81,11 @@ class SceneTimeService {
     // Avant, après, pendant… puis de A à Z
     positions.sort((a, b) => a.kind != b.kind
         ? a.kind.index - b.kind.index
-        : a.otherName.toLowerCase().compareTo(b.otherName.toLowerCase()));
+        : compareText(a.otherName, b.otherName));
 
     return (
       label: await _labelOf(scene.time),
-      timelines: timelines.map(Timeline.fromMap).toList(),
+      timelines: sortRows(timelines).map(Timeline.fromMap).toList(),
       positions: positions,
     );
   }
@@ -127,11 +127,8 @@ class SceneTimeService {
   Future<List<String>> getDatedScenes(String calendarId) async {
     final db = await DatabaseHelper().database;
     final rows = await db.query('scenes',
-        columns: ['name'],
-        where: 'timeCalendar = ?',
-        whereArgs: [calendarId],
-        orderBy: 'name COLLATE NOCASE');
-    return [for (final row in rows) row['name'] as String];
+        columns: ['id', 'name'], where: 'timeCalendar = ?', whereArgs: [calendarId]);
+    return [for (final row in sortRows(rows)) row['name'] as String];
   }
 
 

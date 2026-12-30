@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/providers/page_provider.dart';
+import 'package:mythopolis/screens/widgets/confirm_delete_dialog.dart';
+import 'package:mythopolis/utils/error_message.dart';
 import 'package:provider/provider.dart';
 
 /// Gestion des pages commune à l'éditeur de template et à l'écran de fiche :
@@ -31,16 +33,26 @@ mixin PageManagementMixin<T extends StatefulWidget> on State<T> {
     });
   }
 
-  /// Supprime la page [index] et recale la page affichée :
+  /// Supprime la page [index], après confirmation, et recale la page
+  /// affichée :
   /// - page supprimée AVANT l'affichée → on recule d'un cran (même page) ;
   /// - page affichée supprimée → même index (= la suivante), ou la
   ///   nouvelle dernière si c'était la dernière ;
   /// - page supprimée APRÈS → rien ne change.
   /// (La dernière page restante ne peut pas être supprimée : le service
-  /// refuse, le message s'affiche.)
+  /// refuse, le message s'affiche — sans demander confirmation avant.)
   Future<void> deletePageAt(int index) async {
     final pageProvider = context.read<PageProvider>();
     final String id = pageProvider.getPages()[index].id;
+
+    if (pageProvider.getPages().length > 1) {
+      final bool confirmed = await confirmDelete(
+        context,
+        title: 'Supprimer la page ${index + 1} ?',
+        message: "Tout ce qu'elle contient sera supprimé. Cette action est irréversible.",
+      );
+      if (!confirmed || !mounted) return;
+    }
 
     await runSafely(() async {
       await pageProvider.deletePage(id);
@@ -87,7 +99,7 @@ mixin PageManagementMixin<T extends StatefulWidget> on State<T> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

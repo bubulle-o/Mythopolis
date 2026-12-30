@@ -33,8 +33,8 @@ class CalendarDayDialog extends StatelessWidget {
   final ValueListenable<List<EventSpan>> events;
 
   /// Le bouton « + », et son texte (« + Évènement » ; « + Nouvelle » quand
-  /// on choisit une naissance).
-  final VoidCallback onAdd;
+  /// on choisit une naissance). null : pas de bouton.
+  final VoidCallback? onAdd;
   final String addLabel;
 
   final ValueChanged<EventSpan> onOpen;
@@ -85,11 +85,12 @@ class CalendarDayDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton.icon(
-          onPressed: onAdd,
-          icon: const Icon(Icons.add, size: 18),
-          label: Text(addLabel),
-        ),
+        if (onAdd != null)
+          TextButton.icon(
+            onPressed: onAdd,
+            icon: const Icon(Icons.add, size: 18),
+            label: Text(addLabel),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Fermer'),

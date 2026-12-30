@@ -1,11 +1,16 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kPrimaryButton, kTouchSlop;
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/services/text_search_service.dart' show SearchExcerpt;
 import 'package:mythopolis/models/tag.dart';
 import 'package:mythopolis/providers/settings_provider.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/button_cluster.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/screens/widgets/object_selection.dart';
 import 'package:mythopolis/screens/widgets/settings_button.dart';
 import 'package:mythopolis/screens/widgets/tab_icon.dart';
 import 'package:mythopolis/screens/widgets/tag_pill.dart';
@@ -139,6 +144,11 @@ class FramedDesign {
 /// est alors plus haut (FramedDesign.tabTallHeight).
 typedef RibbonTab = ({TabIcon icon, String label});
 
+/// Un nom du chemin écrit sous le titre, et ce que fait un clic dessus.
+/// [icon] : dessinée à la place du nom (la maison de l'accueil) ; le nom est
+/// alors son infobulle. null = le nom est écrit.
+typedef PathStep = ({String label, IconData? icon, VoidCallback onTap});
+
 
 //////////////////////////////////////////////////////
 //                 PAGE « DESIGNÉE »                //
@@ -148,6 +158,8 @@ typedef RibbonTab = ({TabIcon icon, String label});
 /// - fond uni de la couleur des bandes (violet, ou crème en thème clair) ;
 /// - [title] en jaune, centré en haut, souligné d'un trait jaune un peu
 ///   plus large que lui ;
+/// - [path] : en petit sous le trait, où est rangé ce qu'on regarde
+///   (« (maison) › Monde ») ; chaque nom est cliquable (vide : rien) ;
 /// - [tabs] : rubans au milieu du bord gauche, liés à [tabController] ;
 ///   un ruban glisse hors du bord quand il est sélectionné ou survolé ;
 /// - [tabViews] : le contenu de chaque onglet, sous la ligne, à droite
@@ -159,20 +171,31 @@ typedef RibbonTab = ({TabIcon icon, String label});
 /// Recherche : la loupe ouvre une barre juste à côté ; la recliquer la
 /// ferme (et efface la recherche). Chaque frappe appelle
 /// [onSearchChanged] : c'est l'écran qui filtre son contenu.
+///
+/// [selection] : les objets sélectionnés par Ctrl + clic (voir GridItem) ;
+/// leur barre d'actions s'affiche en bas. La sélection est annulée par
+/// Échap, et dès que l'on voit autre chose (autre onglet, autre recherche) :
+/// on ne supprime donc jamais un objet que l'on ne voit plus.
+///
+/// Raccourcis clavier : Ctrl+F, Ctrl+N et Échap (voir AppShortcuts).
 class FramedPage extends StatefulWidget {
   final String title;
+  final List<PathStep> path;
   final List<RibbonTab> tabs;
   final TabController tabController;
   final List<Widget> tabViews;
   final VoidCallback? onBack;
-  final void Function(BuildContext anchor) onAdd;
+  /// null : pas de bouton + (favoris).
+  final void Function(BuildContext anchor)? onAdd;
   final ValueChanged<String> onSearchChanged;
   /// Texte d'aide de la barre de recherche.
   final String searchHint;
+  final ObjectSelection selection;
 
   const FramedPage({
     super.key,
     required this.title,
+    this.path = const [],
     required this.tabs,
     required this.tabController,
     required this.tabViews,
@@ -180,6 +203,7 @@ class FramedPage extends StatefulWidget {
     required this.onAdd,
     required this.onSearchChanged,
     this.searchHint = 'Rechercher',
+    required this.selection,
   });
 
   @override
@@ -193,6 +217,7 @@ class _FramedPageState extends State<FramedPage> {
   // Recherche : barre ouverte ou non, et son texte
   bool _searchOpen = false;
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
 
   /// Loupe : ouvre la barre, ou la ferme et efface la recherche.
   void _toggleSearch() {
@@ -203,6 +228,33 @@ class _FramedPageState extends State<FramedPage> {
     }
   }
 
+  /// Ctrl+F : ouvre la barre ; déjà ouverte, remet le curseur dedans.
+  void _openSearch() {
+    if (_searchOpen) return _searchFocus.requestFocus();
+    _toggleSearch();
+  }
+
+  /// Bouton + ou Ctrl+N : ferme d'abord la recherche.
+  void _add(BuildContext anchor) {
+    _closeSearch();
+    widget.onAdd?.call(anchor);
+  }
+
+  /// Échap : annule la sélection ; sans sélection, ferme la recherche.
+  void _onEscape() {
+    if (widget.selection.isActive) {
+      widget.selection.clear();
+    } else {
+      _closeSearch();
+    }
+  }
+
+  /// Nouvelle frappe dans la recherche.
+  void _onSearchChanged(String query) {
+    widget.selection.clear();
+    widget.onSearchChanged(query);
+  }
+
   /// Ferme la barre de recherche (si elle est ouverte) et efface la
   /// recherche : tout le contenu réapparaît.
   void _closeSearch() {
@@ -210,7 +262,7 @@ class _FramedPageState extends State<FramedPage> {
     setState(() => _searchOpen = false);
     if (_searchController.text.isNotEmpty) {
       _searchController.clear();
-      widget.onSearchChanged('');
+      _onSearchChanged('');
     }
   }
 
@@ -234,11 +286,14 @@ class _FramedPageState extends State<FramedPage> {
   void dispose() {
     widget.tabController.removeListener(_onTabChanged);
     _searchController.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
   void _onTabChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    widget.selection.clear();
+    setState(() {});
   }
 
   @override
@@ -247,6 +302,15 @@ class _FramedPageState extends State<FramedPage> {
 
     final Color accent = AppColors.accent(theme);
 
+    return AppShortcuts(
+      onSearch: _openSearch,
+      onAdd: widget.onAdd == null ? null : () => _add(context),
+      onEscape: _onEscape,
+      child: _buildScaffold(theme, accent),
+    );
+  }
+
+  Widget _buildScaffold(AppTheme theme, Color accent) {
     return Scaffold(
       // Pas de barre en haut ; dessous, la couleur des bandes
       backgroundColor: AppColors.band(theme),
@@ -320,6 +384,19 @@ class _FramedPageState extends State<FramedPage> {
                 ),
               ),
 
+              // ── Chemin, centré entre le trait et le contenu ──
+              if (widget.path.isNotEmpty)
+                Positioned(
+                  left: FramedDesign.lineLeft * s,
+                  right: constraints.maxWidth - FramedDesign.lineRight * s,
+                  top: (FramedDesign.lineTop + FramedDesign.lineThickness) * s,
+                  height: (FramedDesign.contentTop -
+                          FramedDesign.lineTop -
+                          FramedDesign.lineThickness) *
+                      s,
+                  child: Center(child: _buildPath(accent)),
+                ),
+
               // ── Contenu : sous la ligne, à droite des rubans ──
               // (même sortis, les rubans ne le cachent pas : on se place
               // après le plus long ruban sorti)
@@ -357,6 +434,19 @@ class _FramedPageState extends State<FramedPage> {
               // ── Onglets : rubans à gauche, centrés en hauteur ──
               _buildTabRibbons(constraints.maxHeight),
 
+              // ── Barre de la sélection, en bas au milieu du contenu ──
+              Positioned(
+                left: contentSide,
+                right: contentSide,
+                bottom: FramedDesign.gridAreaBottom + 10,
+                height: 44,
+                // FittedBox : rétrécie si la fenêtre est trop étroite
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SelectionBar(selection: widget.selection, theme: theme),
+                ),
+              ),
+
               // ── Barre de recherche, juste à gauche de la loupe ──
               if (_searchOpen) _buildSearchBar(),
 
@@ -374,10 +464,7 @@ class _FramedPageState extends State<FramedPage> {
                     _closeSearch();
                     showSettingsMenu(anchor);
                   },
-                  onAdd: (anchor) {
-                    _closeSearch();
-                    widget.onAdd(anchor);
-                  },
+                  onAdd: widget.onAdd == null ? null : _add,
                   onSearch: _toggleSearch,
                   searchActive: _searchOpen,
                   onBack: widget.onBack,
@@ -387,6 +474,42 @@ class _FramedPageState extends State<FramedPage> {
           );
         },
       ),
+    );
+  }
+
+  /// Le chemin « (maison) › Monde › Personnages », sur une ligne : chaque nom
+  /// est un petit bouton. S'il manque de place, les noms sont coupés (…),
+  /// jamais la maison.
+  Widget _buildPath(Color color) {
+    const TextStyle style = TextStyle(fontSize: 14);
+
+    Widget buildStep(PathStep step) => TextButton(
+          onPressed: step.onTap,
+          style: TextButton.styleFrom(
+            foregroundColor: color,
+            textStyle: style,
+            // Juste un peu plus grand que le nom
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: step.icon != null
+              ? Tooltip(
+                  message: step.label,
+                  child: Icon(step.icon, size: 20, color: color),
+                )
+              : Text(step.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        buildStep(widget.path.first),
+        for (final PathStep step in widget.path.skip(1)) ...[
+          Text('›', style: style.copyWith(color: color)),
+          Flexible(child: buildStep(step)),
+        ],
+      ],
     );
   }
 
@@ -410,8 +533,9 @@ class _FramedPageState extends State<FramedPage> {
         borderRadius: BorderRadius.circular(height / 2),
         child: TextField(
           controller: _searchController,
+          focusNode: _searchFocus,
           autofocus: true,
-          onChanged: widget.onSearchChanged,
+          onChanged: _onSearchChanged,
           style: const TextStyle(color: Colors.black87),
           decoration: InputDecoration(
             hintText: widget.searchHint,
@@ -653,18 +777,25 @@ class ItemGrid extends StatelessWidget {
 /// Un élément de la grille : grande icône blanche, nom dessous (centré,
 /// 2 lignes max, nom complet au survol), [subtitle] facultatif en petit.
 /// Au survol : curseur main et fond blanc très léger arrondi.
-/// Clics :
-/// - si [onInfo] est donné (dossiers, notes, fiches, cartes) : clic
-///   gauche = [onInfo] (menu étiquettes + « Cité par »), DOUBLE clic =
-///   [onOpen] (ouvre l'objet) ; menu ouvert, un clic sur l'icône éclairée
+/// Clics, la même règle partout : UN clic = un menu, DOUBLE clic = [onOpen]
+/// (ouvre l'objet), clic droit = [onContextMenu] (menu des actions).
+/// Le menu du simple clic :
+/// - si [onInfo] est donné (dossiers, notes, fiches, rubriques, cartes,
+///   scènes) : étiquettes + « Cité par » ; un clic sur l'icône éclairée
 ///   ouvre aussi l'objet ([onInfo] répond alors true → [onOpen]) ;
-/// - sinon (templates) : un simple clic = [onOpen].
-/// - clic droit : [onContextMenu].
+/// - sinon (dictionnaires, calendriers, frises, templates) : le même menu
+///   que le clic droit.
+/// Sans aucun menu (un mot trouvé par la recherche) : un clic = [onOpen].
+/// Si [selection] est donnée, avec l'objet [item] : Ctrl + clic le
+/// sélectionne ; dès qu'une sélection est commencée, un simple clic l'ajoute
+/// ou le retire. Un clic droit annule la sélection et ouvre le menu.
 /// [onInfo] et [onContextMenu] reçoivent la position de l'ICÔNE à
 /// l'écran (pour l'éclairer et poser le menu à côté : voir
 /// object_menu.dart).
 /// [tags] : étiquettes trouvées par la recherche, en petites pastilles
 /// sous le nom (voir TagPill).
+/// [excerpt] : l'extrait du texte trouvé par la recherche, en petit, avec le
+/// mot trouvé en couleur.
 class GridItem extends StatefulWidget {
   /// Icône Material (notes)…
   final IconData? icon;
@@ -675,11 +806,14 @@ class GridItem extends StatefulWidget {
   final String name;
   final String? subtitle;
   final List<Tag> tags;
+  final SearchExcerpt? excerpt;
   final VoidCallback onOpen;
   /// Ouvre le menu du clic gauche ; répond true si l'objet doit être
   /// ouvert (clic sur l'icône éclairée, voir showObjectInfoMenu).
   final Future<bool> Function(Rect iconRect)? onInfo;
   final void Function(Rect iconRect)? onContextMenu;
+  final ObjectSelection? selection;
+  final Object? item;
 
   const GridItem({
     super.key,
@@ -688,10 +822,13 @@ class GridItem extends StatefulWidget {
     required this.name,
     this.subtitle,
     this.tags = const [],
+    this.excerpt,
     required this.onOpen,
     this.onInfo,
     this.onContextMenu,
-  });
+    this.selection,
+    this.item,
+  }) : assert(selection == null || item != null); // une sélection a besoin de l'objet
 
   @override
   State<GridItem> createState() => _GridItemState();
@@ -709,8 +846,10 @@ class _GridItemState extends State<GridItem> {
     return box == null ? null : box.localToGlobal(Offset.zero) & box.size;
   }
 
-  /// Clic droit : le menu des actions, à côté de l'icône.
+  /// Clic droit (ou simple clic, sans [GridItem.onInfo]) : le menu des
+  /// actions, à côté de l'icône.
   void _openContextMenu() {
+    widget.selection?.clear(); // le menu ne concerne que cet objet
     final Rect? rect = _iconRect();
     if (rect != null) widget.onContextMenu?.call(rect);
   }
@@ -725,32 +864,99 @@ class _GridItemState extends State<GridItem> {
     if (open && mounted) widget.onOpen();
   }
 
+
+  // ── Sélection ──
+  // Le clic qui sélectionne est lu directement (Listener), sans passer par
+  // onTap : onTap attend un court instant pour savoir si c'est un double
+  // clic, et la touche Ctrl peut déjà être relâchée.
+
+  /// Le clic en cours sert à sélectionner : onTap et onDoubleTap l'ignorent.
+  bool _isSelecting = false;
+
+  /// Où ce clic a commencé.
+  Offset _pressedAt = Offset.zero;
+
+  /// Bouton de la souris appuyé.
+  void _onPointerDown(PointerDownEvent event) {
+    final ObjectSelection? selection = widget.selection;
+    _isSelecting = selection != null &&
+        event.buttons == kPrimaryButton && // clic gauche
+        (selection.isActive || HardwareKeyboard.instance.isControlPressed);
+    _pressedAt = event.position;
+  }
+
+  /// Bouton relâché : au même endroit, c'était bien un clic.
+  void _onPointerUp(PointerUpEvent event) {
+    if (!_isSelecting || (event.position - _pressedAt).distance > kTouchSlop) return;
+    widget.selection!.toggle(widget.item!);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final ObjectSelection? selection = widget.selection;
+    if (selection == null) return _buildTile(context, isSelected: false);
+    // La tuile se redessine quand la sélection change
+    return ListenableBuilder(
+      listenable: selection,
+      builder: (context, _) =>
+          _buildTile(context, isSelected: selection.contains(widget.item!)),
+    );
+  }
+
+  Widget _buildTile(BuildContext context, {required bool isSelected}) {
     final String? subtitle = widget.subtitle;
-    // Avec un menu au clic gauche, l'ouverture passe au double clic
-    final bool hasInfo = widget.onInfo != null;
+    final SearchExcerpt? excerpt = widget.excerpt;
+    // Le menu du simple clic (null : aucun, un clic ouvre directement)
+    final VoidCallback? openMenu = widget.onInfo != null
+        ? _openInfo
+        : widget.onContextMenu != null
+            ? _openContextMenu
+            : null;
     final AppTheme theme = context.watch<SettingsProvider>().appTheme;
     // Blanc sur violet ; foncé sur crème (thème clair)
     final Color color = AppColors.content(theme);
+    final Color accent = AppColors.accent(theme);
+    // Fond : jaune léger si sélectionné, blanc léger au survol
+    final Color background = isSelected
+        ? accent.withValues(alpha: 0.20)
+        : _hovered
+            ? color.withValues(alpha: 0.10)
+            : Colors.transparent;
 
     // (Pas d'infobulle avec le nom au survol : il est déjà écrit dessous)
     return MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Listener(
+        onPointerDown: _onPointerDown,
+        onPointerUp: _onPointerUp,
         child: GestureDetector(
-          // Clic simple : menu d'infos (ou ouverture, pour les templates).
           // (Flutter attend un court instant pour savoir si c'est un
           // double clic : le menu s'ouvre donc avec un léger délai.)
-          onTap: hasInfo ? _openInfo : widget.onOpen,
-          onDoubleTap: hasInfo ? widget.onOpen : null,
+          onTap: () {
+            if (!_isSelecting) (openMenu ?? widget.onOpen)();
+          },
+          onDoubleTap: openMenu == null
+              ? null
+              : () {
+                  if (!_isSelecting) widget.onOpen();
+                },
           onSecondaryTap: widget.onContextMenu == null ? null : _openContextMenu,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: _hovered ? color.withValues(alpha: 0.10) : Colors.transparent,
+              color: background,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            // Sélectionné : cadre jaune, dessiné PAR-DESSUS (foreground), donc
+            // sans prendre de place au contenu
+            foregroundDecoration: BoxDecoration(
+              border: Border.all(
+                color: isSelected ? accent : Colors.transparent,
+                width: 2,
+              ),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
@@ -780,6 +986,29 @@ class _GridItemState extends State<GridItem> {
                       fontSize: 11,
                     ),
                   ),
+                // Extrait du texte trouvé par la recherche : « …le DRAGON
+                // s'envola… », le mot trouvé en couleur
+                if (excerpt != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text.rich(
+                      TextSpan(children: [
+                        TextSpan(text: excerpt.before),
+                        TextSpan(
+                          text: excerpt.found,
+                          style: TextStyle(
+                            color: AppColors.accent(theme),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        TextSpan(text: excerpt.after),
+                      ]),
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: color.withValues(alpha: 0.85), fontSize: 11),
+                    ),
+                  ),
                 // Étiquettes trouvées par la recherche, en petites
                 // pastilles sur une ligne (rétrécie si elle est trop
                 // longue pour la case)
@@ -803,6 +1032,7 @@ class _GridItemState extends State<GridItem> {
             ),
           ),
         ),
+      ),
     );
   }
 }

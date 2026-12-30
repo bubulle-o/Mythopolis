@@ -16,6 +16,7 @@ import 'package:mythopolis/screens/widgets/quill_toolbar_editor.dart';
 import 'package:mythopolis/services/scene_participant_service.dart';
 import 'package:mythopolis/utils/quill_clipboard.dart';
 import 'package:mythopolis/utils/text_textures.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -81,10 +82,10 @@ class _ParticipantEditDialogState extends State<ParticipantEditDialog> {
   void initState() {
     super.initState();
     final String? effect = _initial.effect;
-    _effect = QuillController(
+    // Copier-coller sous Windows, sans les images (voir quill_clipboard.dart)
+    _effect = TextOnlyQuillController(
       document: effect == null ? Document() : Document.fromJson(jsonDecode(effect)),
       selection: const TextSelection.collapsed(offset: 0),
-      config: appQuillControllerConfig, // copier-coller sous Windows
     );
     loadObjectTree(context, withScenes: true).then((tree) {
       if (mounted) setState(() => _tree = tree);
@@ -171,7 +172,7 @@ class _ParticipantEditDialogState extends State<ParticipantEditDialog> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

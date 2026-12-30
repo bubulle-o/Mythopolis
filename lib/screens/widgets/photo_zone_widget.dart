@@ -1,11 +1,10 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:mythopolis/screens/widgets/image_not_found.dart';
 import 'package:mythopolis/models/photo_zone.dart';
 import 'package:mythopolis/screens/widgets/dashed_border_painter.dart';
 import 'package:mythopolis/screens/widgets/empty_photo_shape.dart';
+import 'package:mythopolis/screens/widgets/photo_in_shape.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
 
 
@@ -294,21 +293,8 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
                 : SystemMouseCursors.click,
         child: widget.outlineOnly
             ? _buildOutline(colors)
-            // Photo choisie : déjà découpée selon la forme (PNG transparent),
-            // avec le contour noir autour de la forme
             : photoPath != null
-                ? _withOutline((tint) => Image.file(
-                    File(photoPath),
-                    fit: BoxFit.fill,
-                    gaplessPlayback: true,
-                    color: tint, // null : la vraie photo
-                    colorBlendMode: BlendMode.srcIn,
-                    // Photo introuvable : image « introuvable » (rien
-                    // pour les copies noires du contour)
-                    errorBuilder: tint == null
-                        ? imageNotFoundBuilder
-                        : (_, _, _) => const SizedBox.shrink(),
-                  ))
+                ? _buildPhoto(photoPath)
                 : Container(
           decoration: widget.isSelected
               ? BoxDecoration(
@@ -342,6 +328,22 @@ class _PhotoZoneWidgetState extends State<PhotoZoneWidget> {
           ),
         ),
       ),
+    );
+  }
+
+  /// La photo choisie, découpée selon la forme, avec le contour noir autour.
+  Widget _buildPhoto(String photoPath) {
+    return FutureBuilder<ShapeInfo>(
+      future: _shape,
+      builder: (context, snapshot) {
+        // Forme pas encore chargée : une image vide, le temps de la lire.
+        // (Pas un SizedBox : l'export en PDF attend que les images vides
+        // soient remplies, voir widget_capture.dart.)
+        if (_shape != null && !snapshot.hasData && !snapshot.hasError) return const RawImage();
+        // Forme introuvable : la photo entière
+        return _withOutline((tint) =>
+            PhotoInShape(path: photoPath, shape: snapshot.data, fit: BoxFit.fill, tint: tint));
+      },
     );
   }
 

@@ -4,6 +4,7 @@ import 'package:mythopolis/utils/text_textures.dart';
 import 'package:mythopolis/utils/quill_clipboard.dart';
 import 'package:mythopolis/models/note.dart';
 import 'package:mythopolis/screens/note_edit_screen.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/ornate_title.dart';
 import 'package:mythopolis/screens/widgets/image_not_found.dart';
@@ -16,6 +17,7 @@ import 'dart:io';
 
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -107,23 +109,31 @@ class _NoteReadScreenState extends State<NoteReadScreen> {
     // Tout l'écran prend les couleurs Material du thème sombre (texte,
     // icônes, barre du haut). Placé AU-DESSUS du Scaffold : sa surface
     // (Material) reprend alors la couleur de texte du thème sombre.
-    return Theme(
-      data: kDarkThemeData,
-      child: Scaffold(
-      appBar: AppBar(
-        leading: const QuietBackButton(), // retour sans infobulle
-        title: OrnateTitle(widget.note.name), // nom orné (point + trait)
-        flexibleSpace: const BandBackground(), // haut de l'image des bandes
-        actions: [
-          // Bouton pour passer en mode édition (inactif tant que la note
-          // n'est pas lue)
-          IconButton(
-            icon: const Icon(Icons.edit),
-            onPressed: _note == null ? null : () => _goToEditScreen(context),
+    // Passer en édition (inactif tant que la note n'est pas lue)
+    // Note du tutoriel : lecture seule, sans crayon
+    final bool isLocked = isTutorialId(widget.note.id);
+    final VoidCallback? edit =
+        _note == null || isLocked ? null : () => _goToEditScreen(context);
+    return AppShortcuts(
+      onToggleEdit: edit,
+      child: Theme(
+        data: kDarkThemeData,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: const QuietBackButton(), // retour sans infobulle
+            title: OrnateTitle(widget.note.name), // nom orné (point + trait)
+            flexibleSpace: const BandBackground(), // haut de l'image des bandes
+            actions: [
+              if (!isLocked)
+                IconButton(
+                  icon: const Icon(Icons.edit),
+                  tooltip: 'Modifier (Ctrl+E)',
+                  onPressed: edit,
+                ),
+            ],
           ),
-        ],
-      ),
-      body: _buildBody(),
+          body: _buildBody(),
+        ),
       ),
     );
   }

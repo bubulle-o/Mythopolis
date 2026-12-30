@@ -1,5 +1,6 @@
 import 'package:mythopolis/models/calendar_link.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/utils/sorting.dart';
 
 /// Une frise [timelineId] qui passe au calendrier [calendarId] (null = aucun).
 typedef TimelineMove = ({String timelineId, String? calendarId});
@@ -90,11 +91,10 @@ class TimelineRules {
     // date) : il ne doit y en avoir qu'un
     final Map<String, String> names = {};
     final Map<String, Set<String>> groupsOfScene = {};
-    for (final row in await db.rawQuery('''
+    for (final row in sortRows(await db.rawQuery('''
       SELECT scenes.id, scenes.name, scenes.timeCalendar, sceneTimelines.timelineId FROM scenes
       JOIN sceneTimelines ON sceneTimelines.sceneId = scenes.id
-      ORDER BY scenes.name COLLATE NOCASE
-    ''')) {
+    '''))) {
       final String id = row['id'] as String;
       names[id] = row['name'] as String;
       final Set<String> groups = groupsOfScene[id] ??= {};

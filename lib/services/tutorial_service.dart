@@ -18,10 +18,10 @@ import 'package:sqflite/sqflite.dart';
 /// Si une table de la base change (colonne renommée ou retirée), ce fichier
 /// doit changer aussi : sinon le tutoriel n'est plus créé.
 ///
-/// POUR L'INSTANT, le tutoriel se modifie comme n'importe quel dossier (le
-/// temps de le corriger depuis l'appli). C'est pourquoi il n'est écrit
-/// qu'UNE fois : jamais par-dessus des modifications. Pour repartir de
-/// l'original : supprimer tout le tutoriel, puis relancer l'appli.
+/// Dans l'appli, le tutoriel est en lecture seule (voir isTutorialId) : on ne
+/// peut que le lire, le dupliquer et l'exporter. Il n'est écrit qu'UNE fois :
+/// changer tutoriel.json ne change donc pas un tutoriel déjà créé (il faut
+/// aussi une étape dans DatabaseHelper, comme pour le globe de sa carte).
 class TutorialService {
 
   static final TutorialService _instance = TutorialService._internal();

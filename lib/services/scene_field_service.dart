@@ -5,6 +5,7 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/rubric_date_service.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Une autre scène dont on peut reprendre les lignes.
@@ -48,13 +49,12 @@ class SceneFieldService {
   /// qu'elle n'a pas (même nom), de A à Z.
   Future<List<ReusableFields>> getReusable(String sceneId) async {
     final db = await DatabaseHelper().database;
-    final scenes = await db.rawQuery('''
+    final scenes = sortRows(await db.rawQuery('''
       SELECT id, name FROM scenes
       WHERE id != ? AND id IN (
         SELECT sceneId FROM sceneTimelines WHERE timelineId IN (
           SELECT timelineId FROM sceneTimelines WHERE sceneId = ?))
-      ORDER BY name COLLATE NOCASE
-    ''', [sceneId, sceneId]);
+    ''', [sceneId, sceneId]));
     final Set<String> names = {
       for (final field in await getFields(sceneId)) field.name.toLowerCase(),
     };

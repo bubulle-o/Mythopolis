@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/crop_area.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -122,7 +123,7 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
         _crop = Rect.fromLTWH(0, 0, _imageWidth, _imageHeight); // image entière
       });
     } catch (e) {
-      if (mounted) setState(() => _error = "Impossible de lire l'image : $e");
+      if (mounted) setState(() => _error = "Impossible de lire l'image. ${errorMessage(e)}");
     }
   }
 

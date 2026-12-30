@@ -52,7 +52,7 @@ class SceneFieldEditor extends StatelessWidget {
           child: const Tooltip(
             message: 'Glisser pour déplacer',
             child: MouseRegion(
-              cursor: SystemMouseCursors.grab,
+              cursor: SystemMouseCursors.move,
               child: Padding(
                 padding: EdgeInsets.all(4),
                 child: Icon(Icons.drag_handle, size: 18),

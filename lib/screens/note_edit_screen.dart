@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/ornate_title.dart';
 import 'package:mythopolis/screens/widgets/image_not_found.dart';
@@ -17,6 +18,7 @@ import 'package:mythopolis/screens/widgets/save_before_leaving.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/note_service.dart';
 import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/error_message.dart';
 import 'package:provider/provider.dart';
 import 'dart:async'; // Timer, StreamSubscription (sauvegarde automatique)
 import 'dart:ui' show AppExitResponse; // réponse à la fermeture de l'appli
@@ -155,11 +157,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         child: Scaffold(
           // Pas d'AppBar : bande violette dessinée (comme l'éditeur de
           // template), puis la barre d'outils, puis la note
-          body: Column(
-            children: [
-              _buildHeader(),
-              Expanded(child: _buildEditor()),
-            ],
+          body: AppShortcuts(
+            onToggleEdit: () => _goToReadScreen(context), // Ctrl+E
+            child: Column(
+              children: [
+                _buildHeader(),
+                Expanded(child: _buildEditor()),
+              ],
+            ),
           ),
         ),
       ),
@@ -250,7 +255,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                               icon: const Icon(Icons.remove_red_eye_rounded),
                               color: accent,
                               iconSize: iconSize,
-                              tooltip: 'Mode lecture',
+                              tooltip: 'Mode lecture (Ctrl+E)',
                               onPressed: () => _goToReadScreen(context),
                             ),
                           ],
@@ -391,7 +396,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       setState(() => _currentNote = freshNote);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage(e))));
     }
   }
 
@@ -437,7 +442,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       _hasUnsavedChanges = true;
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("La note n'a pas pu être enregistrée : $e")),
+        SnackBar(content: Text("La note n'a pas pu être enregistrée. ${errorMessage(e)}")),
       );
       return false;
     }

@@ -19,7 +19,7 @@ import 'package:path/path.dart' as p;
 typedef NewLayer = ({Uint8List png, bool colorable});
 
 /// Les images ajoutées par l'utilisateur depuis l'appli : designs
-/// d'icônes (dossiers, notes, fiches, rubriques, pins), jauges, formes
+/// d'icônes (dossiers, notes, fiches, rubriques, cartes, pins), jauges, formes
 /// des zones photo.
 ///
 /// lib/graphism/ est figé dans l'appli une fois compilée : ces images vont
@@ -31,6 +31,7 @@ typedef NewLayer = ({Uint8List png, bool colorable});
 ///   user_graphism/note/        note_<design>_<n>.png…
 ///   user_graphism/sheet/     sheet_<design>_<n>.png, …_<n>_end.png
 ///   user_graphism/rubric/      rubric_sceau_<design>.png, rubric_sceau_<design>_2.png, rubric_<design>_1.png…
+///   user_graphism/map/         map_<design>_<n>.png… (à partir de 2 : sur le pied)
 ///   user_graphism/pin/         pin_<design>_<n>.png…
 ///   user_graphism/rating/      <nom>_empty.png, _full.png, _line.png
 ///   user_graphism/photo_zone/  <nom>.png
@@ -164,6 +165,9 @@ class UserGraphism {
   ///   automatiquement), et la dernière finit par `_end` (sheet_default_2,
   ///   le cadre, est posé par-dessus) : `sheet_<design>_2.png`, …,
   ///   `sheet_<design>_4_end.png`.
+  /// - [globeOnStand] = true (cartes, globe sur le pied) : numérotées à
+  ///   partir de 2, SANS « d » : `map_<design>_2.png`… (map_default, le
+  ///   pied, est ajouté dessous automatiquement).
   /// Une couche non coloriable a un « # » devant son numéro.
   static Future<void> saveLayeredDesign(
     ObjectKind kind,
@@ -173,6 +177,7 @@ class UserGraphism {
     bool onDefaultSeal = false,
     bool sheetInFrame = false,
     bool noteInShape = false,
+    bool globeOnStand = false,
   }) async {
     final Directory dir = await folder(kind.name);
     // Début du nom : « rubric_sceau_<design> » pour un sceau, sinon
@@ -182,7 +187,8 @@ class UserGraphism {
       final NewLayer layer = layers[i];
       // Numéro de la 1re couche : 4 (note dans la forme), 2 (posées sur
       // un default), sinon 1
-      final int first = noteInShape ? 4 : ((onDefault || onDefaultSeal || sheetInFrame) ? 2 : 1);
+      final bool fromTwo = onDefault || onDefaultSeal || sheetInFrame || globeOnStand;
+      final int first = noteInShape ? 4 : (fromTwo ? 2 : 1);
       final int number = first + i;
       final String marks = '${onDefault ? 'd' : ''}${layer.colorable ? '' : '#'}';
       // Dernière couche d'une fiche « dans la forme » : « _end »
@@ -203,39 +209,11 @@ class UserGraphism {
     await _reloadIcons();
   }
 
-  /// Une seule fois : les designs que l'utilisateur avait ajoutés pour les
-  /// CARTES (user_graphism/map/, images map_…) passent aux RUBRIQUES
-  /// (user_graphism/rubric/, images rubric_…), les cartes n'ayant plus
-  /// de designs. Rien à faire si le dossier map/ n'existe pas (ou plus).
-  /// À appeler avant IconCatalog.load.
-  static Future<void> moveMapDesignsToRubrics() async {
-    final Directory old =
-        Directory(p.join((await AppStorage.root()).path, AppStorage.userGraphism, 'map'));
-    if (!await old.exists()) return;
-    final Directory dir = await folder(rubricKind);
-    await for (final FileSystemEntity entity in old.list()) {
-      if (entity is! File) continue;
-      final String fileName = p.basename(entity.path);
-      // « map_… » → « rubric_… » (seul le début du nom change)
-      final String renamed =
-          fileName.startsWith('map_') ? 'rubric_${fileName.substring('map_'.length)}' : fileName;
-      final String target = p.join(dir.path, renamed);
-      // (Un fichier du même nom déjà là : on garde celui des rubriques)
-      if (await File(target).exists()) {
-        await entity.delete();
-      } else {
-        await entity.rename(target);
-      }
-    }
-    await old.delete(recursive: true);
-  }
-
   /// Table de la base où sont les objets d'un type.
   static String _table(ObjectKind kind) => switch (kind) {
         ObjectKind.folder => 'folders',
         ObjectKind.note => 'notes',
         ObjectKind.sheet => 'sheets',
-        // (Pas de design pour les cartes : jamais utilisé)
         ObjectKind.map => 'maps',
         ObjectKind.rubric => 'rubrics',
         // (Pas de design de l'utilisateur : jamais utilisé)
@@ -471,20 +449,36 @@ class UserGraphism {
     return path;
   }
 
-  /// Nombre de zones photo qui utilisent la forme.
-  static Future<int> countShapeUses(String shapePath) async {
+  /// Tables où une forme est utilisée : zones photo des fiches et des
+  /// templates, champs Photo des rubriques.
+  static const List<String> _tablesWithShape = ['photoZones', 'rubricFields'];
+
+  /// La forme [oldPath] devient [newPath] partout où elle est utilisée.
+  static Future<void> _changeShape(String oldPath, String newPath) async {
     final db = await DatabaseHelper().database;
-    final rows = await db.rawQuery(
-        'SELECT COUNT(*) AS n FROM photoZones WHERE shapePath = ?', [shapePath]);
-    return rows.first['n'] as int;
+    for (final String table in _tablesWithShape) {
+      await db.update(table, {'shapePath': newPath},
+          where: 'shapePath = ?', whereArgs: [oldPath]);
+    }
   }
 
-  /// Supprime une forme de l'utilisateur. Les zones qui l'utilisaient
-  /// prennent la forme par défaut (cercle).
-  static Future<void> deleteShape(String shapePath) async {
+  /// Nombre de zones et de champs photo qui utilisent la forme.
+  static Future<int> countShapeUses(String shapePath) async {
     final db = await DatabaseHelper().database;
-    await db.rawUpdate(
-        'UPDATE photoZones SET shapePath = ? WHERE shapePath = ?', [defaultShape, shapePath]);
+    int count = 0;
+    for (final String table in _tablesWithShape) {
+      final rows = await db
+          .rawQuery('SELECT COUNT(*) AS n FROM $table WHERE shapePath = ?', [shapePath]);
+      count += rows.first['n'] as int;
+    }
+    return count;
+  }
+
+  /// Supprime une forme de l'utilisateur. Les zones et les champs qui
+  /// l'utilisaient prennent la forme par défaut (cercle), et leurs photos
+  /// aussi : elles sont découpées à l'affichage (voir PhotoInShape).
+  static Future<void> deleteShape(String shapePath) async {
+    await _changeShape(shapePath, defaultShape);
     final File file = File(shapePath);
     // (Retenue comme supprimée : la liste relue ne la montre plus, voir
     // isDeleted)
@@ -504,9 +498,7 @@ class UserGraphism {
     } catch (_) {
       throw Exception('Impossible de renommer le fichier de la forme.');
     }
-    final db = await DatabaseHelper().database;
-    await db.rawUpdate(
-        'UPDATE photoZones SET shapePath = ? WHERE shapePath = ?', [newPath, shapePath]);
+    await _changeShape(shapePath, newPath);
     ShapeCatalog.forget(shapePath);
     refreshImages();
     return newPath;

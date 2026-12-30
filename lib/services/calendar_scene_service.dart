@@ -8,6 +8,7 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/services/timeline_service.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/scene_dates.dart';
+import 'package:mythopolis/utils/sorting.dart';
 
 /// Ce qu'on sait de la date d'une scène :
 /// - day : le jour, elle a sa place dans une case du calendrier ;
@@ -74,13 +75,12 @@ class CalendarSceneService {
     }
 
     // ── Les scènes qui ont une date (sans leur texte, qui peut être long) ──
-    final rows = await db.rawQuery('''
+    final rows = sortRows(await db.rawQuery('''
       SELECT id, name, parentFolder, color, lastModified, icon, timeCalendar,
         startYear, startMonth, startDay, startHour, startMinute,
         endYear, endMonth, endDay, endHour, endMinute
       FROM scenes WHERE startYear IS NOT NULL
-      ORDER BY name COLLATE NOCASE
-    ''');
+    '''));
     final List<CalendarScene> scenes = [];
     for (final Scene scene in rows.map(Scene.fromMap)) {
       final SceneTime time = scene.time!;

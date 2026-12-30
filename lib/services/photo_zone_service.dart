@@ -122,8 +122,9 @@ class PhotoZoneService {
   //////////////////////////////////////////////////////
 
   /// Met la photo [sourcePath] dans la zone : recadrée selon [crop] (outil
-  /// de recadrage), compressée à [targetWidth] × [targetHeight], puis
-  /// découpée selon la forme [shapeMask] (hors forme = transparent → PNG).
+  /// de recadrage), compressée à [targetWidth] × [targetHeight].
+  /// Elle est enregistrée en RECTANGLE (donc en JPEG, bien plus léger qu'un
+  /// PNG) : la forme est découpée à l'affichage, voir PhotoInShape.
   /// Enregistrée dans le stockage partagé (dossier `photos` de l'appli).
   /// L'ancienne photo est libérée une fois la base à jour.
   Future<void> setPhoto(
@@ -132,17 +133,14 @@ class PhotoZoneService {
     CropArea crop,
     int targetWidth,
     int targetHeight,
-    Uint8List shapeMask,
   ) async {
     final db = await DatabaseHelper().database;
     final PhotoZone zone = await loadPhotoZone(zoneId);
 
     // Traitement lourd dans un isolate (l'interface ne se fige pas)
     final Uint8List bytes = await File(sourcePath).readAsBytes();
-    final EncodedImage? image = await Isolate.run(() => processImage(
-          bytes, crop, targetWidth, targetHeight,
-          shapeMask: shapeMask,
-        ));
+    final EncodedImage? image =
+        await Isolate.run(() => processImage(bytes, crop, targetWidth, targetHeight));
     if (image == null) throw Exception("Impossible de lire l'image sélectionnée.");
 
     final String newPath =

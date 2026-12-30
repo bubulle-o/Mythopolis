@@ -107,13 +107,12 @@ class _PinTextDialogState extends State<PinTextDialog> {
   void initState() {
     super.initState();
     final String? content = widget.initialContent;
-    _textController = QuillController(
+    // Copier-coller sous Windows, sans les images (voir quill_clipboard.dart)
+    _textController = TextOnlyQuillController(
       document: (content != null && content.isNotEmpty)
           ? Document.fromJson(jsonDecode(content))
           : Document(),
       selection: const TextSelection.collapsed(offset: 0),
-      // Copier-coller qui marche sous Windows (voir quill_clipboard.dart)
-      config: appQuillControllerConfig,
     );
     // Pour (dés)activer « Valider » selon que le nom est rempli
     _nameController.addListener(() => setState(() {}));
@@ -266,8 +265,10 @@ class _PinAppearanceDialogState extends State<PinAppearanceDialog> {
   /// Clic sur le rond de la couche [index] : choix de sa couleur.
   Future<void> _pickColor(int index) async {
     final List<int> colors = resolvedColors(ObjectKind.pin, _style);
-    final int? color =
-        await pickIconColor(context, title: 'Couleur ${index + 1}', current: colors[index]);
+    final int? color = await pickIconColor(context,
+        title: 'Couleur ${index + 1}',
+        current: colors[index],
+        allowTransparent: IconCatalog.canBeTransparent(ObjectKind.pin, _style.design, index));
     if (color == null || !mounted) return;
     colors[index] = color;
     setState(() => _style = IconStyle(_style.design, colors));

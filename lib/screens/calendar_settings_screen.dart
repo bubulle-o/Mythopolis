@@ -22,6 +22,8 @@ import 'package:mythopolis/services/scene_participant_service.dart';
 import 'package:mythopolis/services/scene_time_service.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -51,6 +53,10 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
 
   /// Les calendriers reliés à celui-ci, et ceux qu'on peut lui associer.
   CalendarNetwork _network = (related: const [], available: const []);
+
+  /// Ceux qu'on propose d'associer (pas celui du tutoriel s'il est masqué).
+  List<CalendarWithMath> get _available =>
+      _network.available.where((other) => isOffered(other.calendar.id)).toList();
 
   /// Posée juste sous la liste des mois : sert à défiler jusqu'au mois
   /// qu'on vient d'ajouter.
@@ -104,7 +110,7 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
     } catch (e) {
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
       await _load();
       return false;
@@ -353,7 +359,7 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
 
   /// La poignée ≡ (à entourer de ce qui permet de glisser).
   static const Widget _dragHandle = MouseRegion(
-    cursor: SystemMouseCursors.grab,
+    cursor: SystemMouseCursors.move,
     child: Padding(
       padding: EdgeInsets.all(6),
       child: Icon(Icons.drag_handle, size: 18),
@@ -765,13 +771,13 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
 
   Widget _buildLinksSection(CalendarSettings settings) {
     final CalendarMath here = CalendarMath(settings);
-    final bool alone = _network.related.isEmpty && _network.available.isEmpty;
+    final bool alone = _network.related.isEmpty && _available.isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildTitle('Calendriers associés', [
           // Grisé s'il n'y a plus aucun calendrier à associer
-          _buildAddButton('Associer', _network.available.isEmpty ? null : () => _addLink(here)),
+          _buildAddButton('Associer', _available.isEmpty ? null : () => _addLink(here)),
         ]),
         if (alone)
           const Text('Crée un autre calendrier pour pouvoir les associer.')
@@ -819,7 +825,7 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
     final bool? created = await LinkCalendarDialog.show(
       context,
       current: (calendar: widget.calendar, calendarMath: here),
-      available: _network.available,
+      available: _available,
     );
     if (created == true) await _loadNetwork();
   }
@@ -831,7 +837,7 @@ class _CalendarSettingsScreenState extends State<CalendarSettingsScreen> {
       // Refusé : des frises de ces calendriers partagent une scène
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
       return;
     }

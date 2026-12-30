@@ -30,7 +30,7 @@ class TextAroundBox extends StatefulWidget {
   final Widget box;
 
   /// Largeur de l'encadré, et espace entre lui et le texte.
-  static const double boxWidth = 300;
+  static const double boxWidth = 340;
   static const double gap = 28;
 
   /// En dessous de cette largeur, l'encadré est au-dessus du texte.

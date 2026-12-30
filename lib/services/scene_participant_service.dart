@@ -9,6 +9,7 @@ import 'package:mythopolis/services/calendar_service.dart';
 import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/scene_dates.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Un participant d'une autre scène, qu'on peut reprendre.
@@ -53,14 +54,13 @@ class SceneParticipantService {
   /// fois, sauf si son image, sa naissance ou ses liens sont différents.
   Future<List<ReusableParticipant>> getReusable(String sceneId) async {
     final db = await DatabaseHelper().database;
-    final rows = await db.rawQuery('''
+    final rows = sortRows(await db.rawQuery('''
       SELECT p.*, scenes.name AS sceneName FROM sceneParticipants p
       JOIN scenes ON scenes.id = p.sceneId
       WHERE p.sceneId != ? AND p.sceneId IN (
         SELECT sceneId FROM sceneTimelines WHERE timelineId IN (
           SELECT timelineId FROM sceneTimelines WHERE sceneId = ?))
-      ORDER BY p.name COLLATE NOCASE, p.id
-    ''', [sceneId, sceneId]);
+    ''', [sceneId, sceneId]));
     final Set<String> seen = {
       for (final participant in await getParticipants(sceneId)) participant.name.toLowerCase(),
     };

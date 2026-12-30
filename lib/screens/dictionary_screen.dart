@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/dictionary.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/object_menu.dart';
@@ -15,6 +16,7 @@ import 'package:mythopolis/utils/internal_links.dart';
 import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/text_textures.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -26,10 +28,13 @@ import 'package:mythopolis/utils/theme_assets.dart';
 /// - les mots de A à Z, groupés par lettre, chaque groupe ouvert par une
 ///   grande lettrine dorée (A, B, C…) ;
 /// - chaque entrée : « **elfe** [ɛlf] *nom m.* » (voir WordHeading), puis
-///   la définition dessous (ses liens et mots✦ sont cliquables).
+///   la définition dessous (ses liens et mots✦ sont cliquables) ;
+/// - un mot à plusieurs définitions n'est écrit qu'une fois, avec ses
+///   définitions numérotées dessous (1., 2.…).
 ///
 /// En haut à droite, deux boutons : rechercher un mot, ajouter une entrée.
-/// Clic droit (ou appui long) sur une entrée : Modifier / Supprimer.
+/// Clic droit (ou appui long) sur une entrée : Modifier / Ajouter une
+/// définition / Supprimer.
 class DictionaryScreen extends StatefulWidget {
   final Dictionary dictionary;
 
@@ -40,6 +45,9 @@ class DictionaryScreen extends StatefulWidget {
 }
 
 class _DictionaryScreenState extends State<DictionaryScreen> {
+  /// Dictionnaire du tutoriel : lecture seule (ni « + », ni clic droit).
+  bool get _isLocked => isTutorialId(widget.dictionary.id);
+
   /// Les mots du dictionnaire, de A à Z (null : pas encore lus).
   List<DictionaryWord>? _words;
 
@@ -50,6 +58,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   /// Recherche : barre ouverte ou non, et son texte.
   bool _searchOpen = false;
   String _query = '';
+  final FocusNode _searchFocus = FocusNode();
 
   /// Le fond et le texte sont toujours en thème sombre, comme les notes
   /// (voir NoteReadScreen).
@@ -96,6 +105,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   @override
   void dispose() {
     _disposeDefinitions();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -106,31 +116,39 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Couleurs Material du thème sombre pour tout l'écran (comme les notes)
-    return Theme(
-      data: kDarkThemeData,
-      child: Scaffold(
-        appBar: AppBar(
-          leading: const QuietBackButton(), // retour sans infobulle
-          // Recherche ouverte : la barre de recherche prend la place du nom
-          title: _searchOpen ? _buildSearchField() : OrnateTitle(widget.dictionary.name),
-          flexibleSpace: const BandBackground(), // haut de l'image des bandes
-          actions: [
-            // Rechercher un mot (re-clic : ferme et efface la recherche)
-            IconButton(
-              icon: Icon(_searchOpen ? Icons.close : Icons.search),
-              tooltip: _searchOpen ? 'Fermer la recherche' : 'Rechercher un mot',
-              onPressed: _toggleSearch,
-            ),
-            // Ajouter une entrée
-            IconButton(
-              icon: const Icon(Icons.add),
-              tooltip: 'Ajouter une entrée',
-              onPressed: _addWord,
-            ),
-          ],
+    return AppShortcuts(
+      // Ctrl+F : ouvre la recherche ; déjà ouverte, remet le curseur dedans
+      onSearch: _searchOpen ? _searchFocus.requestFocus : _toggleSearch,
+      onAdd: _isLocked ? null : _addWord,
+      onEscape: _searchOpen ? _toggleSearch : null,
+      // Couleurs Material du thème sombre pour tout l'écran (comme les notes)
+      child: Theme(
+        data: kDarkThemeData,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: const QuietBackButton(), // retour sans infobulle
+            // Recherche ouverte : la barre de recherche prend la place du nom
+            title: _searchOpen ? _buildSearchField() : OrnateTitle(widget.dictionary.name),
+            flexibleSpace: const BandBackground(), // haut de l'image des bandes
+            actions: [
+              // Rechercher un mot (re-clic : ferme et efface la recherche)
+              IconButton(
+                icon: Icon(_searchOpen ? Icons.close : Icons.search),
+                tooltip:
+                    _searchOpen ? 'Fermer la recherche (Échap)' : 'Rechercher un mot (Ctrl+F)',
+                onPressed: _toggleSearch,
+              ),
+              // Ajouter une entrée
+              if (!_isLocked)
+                IconButton(
+                  icon: const Icon(Icons.add),
+                  tooltip: 'Ajouter une entrée (Ctrl+N)',
+                  onPressed: _addWord,
+                ),
+            ],
+          ),
+          body: _buildBody(),
         ),
-        body: _buildBody(),
       ),
     );
   }
@@ -138,6 +156,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   /// La barre de recherche (dans la barre du haut).
   Widget _buildSearchField() {
     return TextField(
+      focusNode: _searchFocus,
       autofocus: true,
       decoration: const InputDecoration(hintText: 'Rechercher un mot', border: InputBorder.none),
       onChanged: (text) => setState(() => _query = text),
@@ -213,13 +232,22 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   Widget _buildEntries(List<DictionaryWord> words) {
     final List<Widget> children = [];
     String? currentLetter;
-    for (final DictionaryWord word in words) {
+    for (int i = 0; i < words.length; i++) {
+      final DictionaryWord word = words[i];
       final String letter = _letterOf(word.name);
       if (letter != currentLetter) {
         currentLetter = letter;
         children.add(_buildLetter(letter));
       }
-      children.add(_buildEntry(word));
+      if (word.definitionNumber == null) {
+        // Une seule définition : l'en-tête, et elle dessous
+        children.add(_buildEntry(word));
+      } else {
+        // Plusieurs : le mot une seule fois (au-dessus de la 1re), puis
+        // chacune avec son numéro. (Elles se suivent dans la liste.)
+        if (word.definitionNumber == 1) children.add(_buildSharedName(word));
+        children.add(_buildNumberedDefinition(word));
+      }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
   }
@@ -258,38 +286,101 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
     );
   }
 
-  /// Une entrée : l'en-tête (mot, prononciation, type), puis la
-  /// définition, un peu en retrait. Clic droit / appui long : menu.
+  /// Taille du mot dans une entrée (le reste est un peu plus petit).
+  static const double _nameSize = 20;
+
+  /// Une entrée à une seule définition : l'en-tête (mot, prononciation,
+  /// type), puis la définition, un peu en retrait.
   Widget _buildEntry(DictionaryWord word) {
-    final QuillController? definition = _definitions[word.id];
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onSecondaryTapUp: (details) => _showWordMenu(word, details.globalPosition),
-      onLongPressStart: (details) => _showWordMenu(word, details.globalPosition),
+    return _withWordMenu(
+      word,
       child: Padding(
         padding: const EdgeInsets.only(bottom: 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            WordHeading(word: word, nameSize: 20),
-            if (definition != null)
-              Padding(
-                padding: const EdgeInsets.only(left: 24, top: 4),
-                child: QuillEditor.basic(
-                  controller: definition,
-                  config: QuillEditorConfig(
-                    scrollable: false, // c'est la page qui défile
-                    showCursor: false,
-                    // Couleurs texturées (doré, marbres) du texte
-                    customStyleBuilder: textTextureStyle,
-                    // Liens : autre mot (sa définition), note, web…
-                    onLaunchUrl: (url) => openLink(context, url),
-                  ),
-                ),
-              ),
+            WordHeading(word: word, nameSize: _nameSize),
+            Padding(
+              padding: const EdgeInsets.only(left: 24, top: 4),
+              child: _buildDefinition(word),
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Le mot tout seul, au-dessus de ses définitions numérotées. Son menu
+  /// n'a que « Ajouter une définition » : les autres actions sont dans le
+  /// menu de chaque définition.
+  Widget _buildSharedName(DictionaryWord word) {
+    return _withWordMenu(
+      word,
+      onlyAdd: true,
+      child: Text(
+        word.name,
+        style: const TextStyle(fontSize: _nameSize, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  /// Une des définitions d'un mot qui en a plusieurs : son numéro (« 2. »),
+  /// puis sa prononciation et son type (s'ils sont remplis) et son texte.
+  Widget _buildNumberedDefinition(DictionaryWord word) {
+    final bool hasDetails = word.pronunciation != null || word.typeAndGender.isNotEmpty;
+    return _withWordMenu(
+      word,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 24, top: 4, bottom: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 28,
+              child: Text(
+                '${word.definitionNumber}.',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (hasDetails) WordHeading(word: word, nameSize: _nameSize, showName: false),
+                  _buildDefinition(word),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Le texte de la définition de [word], en lecture seule.
+  Widget _buildDefinition(DictionaryWord word) {
+    return QuillEditor.basic(
+      controller: _definitions[word.id]!, // préparé dans _loadWords
+      config: QuillEditorConfig(
+        scrollable: false, // c'est la page qui défile
+        showCursor: false,
+        // Couleurs texturées (doré, marbres) du texte
+        customStyleBuilder: textTextureStyle,
+        // Liens : autre mot (sa définition), note, web…
+        onLaunchUrl: (url) => openLink(context, url),
+      ),
+    );
+  }
+
+  /// [child] avec le menu de [word] au clic droit ou à l'appui long.
+  Widget _withWordMenu(DictionaryWord word, {bool onlyAdd = false, required Widget child}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapUp: (details) =>
+          _showWordMenu(word, details.globalPosition, onlyAdd: onlyAdd),
+      onLongPressStart: (details) =>
+          _showWordMenu(word, details.globalPosition, onlyAdd: onlyAdd),
+      child: child,
     );
   }
 
@@ -303,20 +394,71 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
     await WordEditDialog.show(
       context,
       title: 'Nouvelle entrée',
-      onSubmit: (draft) => DictionaryService().createWord(widget.dictionary.id, draft),
+      onSubmit: (draft) async {
+        if (!await _acceptsName(draft.name)) return false;
+        await DictionaryService().createWord(widget.dictionary.id, draft);
+        return true;
+      },
     );
     await _loadWords();
   }
 
-  /// Menu du clic droit sur une entrée, à l'endroit du clic.
-  void _showWordMenu(DictionaryWord word, Offset position) {
+  /// « Ajouter une définition » : la fenêtre d'une entrée, avec le mot déjà
+  /// écrit, puis relecture des mots.
+  Future<void> _addDefinition(DictionaryWord word) async {
+    await WordEditDialog.show(
+      context,
+      title: 'Nouvelle définition',
+      fixedName: word.name,
+      onSubmit: (draft) async {
+        await DictionaryService().createWord(widget.dictionary.id, draft);
+        return true;
+      },
+    );
+    await _loadWords();
+  }
+
+  /// Vrai si on peut enregistrer le mot [name] : il n'est pas encore dans ce
+  /// dictionnaire, ou on accepte de lui ajouter une définition.
+  Future<bool> _acceptsName(String name) async {
+    if (await DictionaryService().findWord(widget.dictionary.id, name) == null) return true;
+    if (!mounted) return false;
+    final bool? accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => FramedDialog(
+        title: Text('« $name » existe déjà'),
+        content: const SizedBox(
+          width: 360,
+          child: Text('Ce mot est déjà dans ce dictionnaire. Tu peux lui ajouter cette '
+              'définition, à la suite de ce qui existe.'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Ajouter la définition'),
+          ),
+        ],
+      ),
+    );
+    return accepted ?? false;
+  }
+
+  /// Menu du clic droit sur une entrée, à l'endroit du clic. [onlyAdd] :
+  /// seulement « Ajouter une définition » (voir _buildSharedName).
+  void _showWordMenu(DictionaryWord word, Offset position, {required bool onlyAdd}) {
+    if (_isLocked) return; // tutoriel : rien à changer
     showObjectMenu(
       context,
       // Pas d'icône à éclairer : un « rectangle » réduit au point cliqué
       iconRect: Rect.fromLTWH(position.dx, position.dy, 0, 0),
       actions: [
-        (icon: Icons.edit, label: 'Modifier', onTap: () => _editWord(word)),
-        (icon: Icons.delete, label: 'Supprimer', onTap: () => _deleteWord(word)),
+        if (!onlyAdd) (icon: Icons.edit, label: 'Modifier', onTap: () => _editWord(word)),
+        (icon: Icons.add, label: 'Ajouter une définition', onTap: () => _addDefinition(word)),
+        if (!onlyAdd) (icon: Icons.delete, label: 'Supprimer', onTap: () => _deleteWord(word)),
       ],
     );
   }
@@ -327,19 +469,29 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
       context,
       title: "Modifier l'entrée",
       initial: word,
-      onSubmit: (draft) => DictionaryService().updateWord(word, draft),
+      onSubmit: (draft) async {
+        // Le mot n'a pas changé : rien à demander
+        final bool sameName = draft.name.toLowerCase() == word.name.toLowerCase();
+        if (!sameName && !await _acceptsName(draft.name)) return false;
+        await DictionaryService().updateWord(word, draft);
+        return true;
+      },
     );
     await _loadWords();
   }
 
-  /// « Supprimer » : confirmation, suppression, relecture des mots.
+  /// « Supprimer » : confirmation, suppression, relecture des mots. (S'il a
+  /// plusieurs définitions, seule [word] est supprimée.)
   Future<void> _deleteWord(DictionaryWord word) async {
+    final bool isAlone = word.definitionNumber == null;
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => FramedDialog(
-        title: Text('Supprimer « ${word.name} » ?'),
-        content: const Text('Là où ce mot est cité, il redeviendra du texte simple. '
-            'Cette action est irréversible.'),
+        title: Text(isAlone
+            ? 'Supprimer « ${word.name} » ?'
+            : 'Supprimer la définition ${word.definitionNumber} de « ${word.name} » ?'),
+        content: Text('${isAlone ? 'Là où ce mot est cité, il' : 'Là où cette définition est '
+            'citée, le mot'} redeviendra du texte simple. Cette action est irréversible.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),

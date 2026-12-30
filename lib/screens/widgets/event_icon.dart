@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/icon_style.dart';
 import 'package:mythopolis/models/scene.dart';
+import 'package:mythopolis/screens/widgets/color_choice_dialog.dart' show kNoColor;
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
@@ -25,7 +26,12 @@ class EventIcon extends StatelessWidget {
     final int count = IconCatalog.colorCount(ObjectKind.pin, design);
     return ObjectIcon(
       kind: ObjectKind.pin,
-      style: IconStyle(design, List.filled(count, color)),
+      style: IconStyle(design, [
+        // Le fond des pins est caché : de la même couleur que le dessin, il
+        // le rendrait illisible
+        for (int i = 0; i < count; i++)
+          IconCatalog.canBeTransparent(ObjectKind.pin, design, i) ? kNoColor.toARGB32() : color,
+      ]),
       size: size,
     );
   }

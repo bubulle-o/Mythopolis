@@ -1,5 +1,6 @@
 import 'package:mythopolis/models/tag.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -22,27 +23,29 @@ class TagService {
   //                LISTE DES ÉTIQUETTES              //
   //////////////////////////////////////////////////////
 
-  /// Toutes les étiquettes, de A à Z (sans tenir compte des majuscules).
+  /// Toutes les étiquettes, de A à Z (sans tenir compte des majuscules ; même
+  /// nom : la première créée d'abord).
   Future<List<Tag>> getAllTags() async {
     final db = await DatabaseHelper().database;
-    final rows = await db.query('tags', orderBy: 'name COLLATE NOCASE');
-    return rows.map(Tag.fromMap).toList();
+    final rows = await db.query('tags');
+    return sortRows(rows).map(Tag.fromMap).toList();
   }
 
   /// Crée l'étiquette [name] de couleur [color] et la retourne. Refusée
-  /// si le nom est vide ou déjà pris (message d'erreur).
+  /// si le nom est vide, ou s'il existe déjà avec la même couleur (message
+  /// d'erreur).
   Future<Tag> createTag(String name, int color) async {
-    name = await _checkName(name);
+    name = await _checkName(name, color);
     final db = await DatabaseHelper().database;
     final Tag tag = Tag(id: await _generateId(), name: name, color: color);
     await db.insert('tags', tag.toMap());
     return tag;
   }
 
-  /// Change le nom et la couleur de l'étiquette [id] (mêmes règles de nom
-  /// qu'à la création).
+  /// Change le nom et la couleur de l'étiquette [id] (mêmes règles qu'à la
+  /// création).
   Future<void> updateTag(String id, String name, int color) async {
-    name = await _checkName(name, exceptId: id);
+    name = await _checkName(name, color, exceptId: id);
     final db = await DatabaseHelper().database;
     await db.update('tags', {'name': name, 'color': color},
         where: 'id = ?', whereArgs: [id]);
@@ -65,19 +68,20 @@ class TagService {
     await db.delete('tags', where: 'id = ?', whereArgs: [id]);
   }
 
-  /// Nom nettoyé (espaces au bout retirés). Erreur s'il est vide, ou déjà
-  /// pris par une AUTRE étiquette que [exceptId] (majuscules ignorées :
-  /// « pnj » et « PNJ » sont le même nom).
-  Future<String> _checkName(String name, {String? exceptId}) async {
+  /// Nom nettoyé (espaces au bout retirés). Erreur s'il est vide, ou si une
+  /// AUTRE étiquette que [exceptId] a déjà ce nom ET cette couleur : on ne
+  /// pourrait pas les distinguer (majuscules ignorées : « pnj » et « PNJ »
+  /// sont le même nom). Même nom, autre couleur : accepté.
+  Future<String> _checkName(String name, int color, {String? exceptId}) async {
     final String clean = name.trim();
     if (clean.isEmpty) throw Exception("Le nom de l'étiquette est vide.");
     final db = await DatabaseHelper().database;
     final rows = await db.query(
       'tags',
-      where: 'name = ? COLLATE NOCASE AND id != ?',
-      whereArgs: [clean, exceptId ?? ''],
+      where: 'name = ? COLLATE NOCASE AND color = ? AND id != ?',
+      whereArgs: [clean, color, exceptId ?? ''],
     );
-    if (rows.isNotEmpty) throw Exception('L\'étiquette « $clean » existe déjà.');
+    if (rows.isNotEmpty) throw Exception('« $clean » existe déjà avec cette couleur.');
     return clean;
   }
 
@@ -103,9 +107,8 @@ class TagService {
       SELECT tags.id, tags.name, tags.color FROM tags
       JOIN objectTags ON objectTags.tagId = tags.id
       WHERE objectTags.objectId = ?
-      ORDER BY tags.name COLLATE NOCASE
     ''', [objectId]);
-    return rows.map(Tag.fromMap).toList();
+    return sortRows(rows).map(Tag.fromMap).toList();
   }
 
   /// Pose l'étiquette [tagId] sur l'objet [objectId] (rien si déjà posée).
@@ -148,10 +151,9 @@ class TagService {
     final rows = await db.rawQuery('''
       SELECT objectTags.objectId, tags.id, tags.name, tags.color FROM objectTags
       JOIN tags ON tags.id = objectTags.tagId
-      ORDER BY tags.name COLLATE NOCASE
     ''');
     final Map<String, List<Tag>> result = {};
-    for (final row in rows) {
+    for (final row in sortRows(rows)) {
       final String objectId = row['objectId'] as String;
       // putIfAbsent : crée la liste de l'objet la 1re fois
       result.putIfAbsent(objectId, () => []).add(Tag.fromMap(row));

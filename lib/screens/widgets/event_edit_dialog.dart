@@ -23,6 +23,7 @@ import 'package:mythopolis/services/calendar_event_service.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/quill_clipboard.dart';
 import 'package:mythopolis/utils/text_textures.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -142,11 +143,10 @@ class _EventEditDialogState extends State<EventEditDialog> {
   void initState() {
     super.initState();
     final String description = _initial.description;
-    _description = QuillController(
+    // Copier-coller sous Windows, sans les images (voir quill_clipboard.dart)
+    _description = TextOnlyQuillController(
       document: description.isEmpty ? Document() : Document.fromJson(jsonDecode(description)),
       selection: const TextSelection.collapsed(offset: 0),
-      // Copier-coller qui marche sous Windows (voir quill_clipboard.dart)
-      config: appQuillControllerConfig,
     );
     loadObjectTree(context).then((tree) {
       if (mounted) setState(() => _tree = tree);
@@ -303,7 +303,7 @@ class _EventEditDialogState extends State<EventEditDialog> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }
@@ -561,7 +561,7 @@ class _EventEditDialogState extends State<EventEditDialog> {
       tree: [
         for (final ObjectNode node in _tree!)
           if (node.item is Sheet || node.item is Note || node.item is Rubric)
-            (id: node.id, name: node.name, depth: 0, item: node.item),
+            (id: node.id, name: node.name, depth: 0, path: node.path, item: node.item),
       ],
     );
     if (node == null || !mounted) return;

@@ -4,6 +4,8 @@ import 'package:mythopolis/models/timeline.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/services/calendar_service.dart';
 import 'package:mythopolis/services/timeline_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -33,10 +35,16 @@ class TimelineDialog extends StatefulWidget {
     Timeline? timeline,
     String? calendarId,
   }) async {
-    final List<Calendar> calendars = await CalendarService().getAllCalendars();
+    // (Tutoriel masqué : son calendrier n'est proposé que s'il est déjà choisi)
+    final String? current = timeline == null ? calendarId : timeline.parentCalendar;
+    final List<Calendar> calendars = [
+      for (final Calendar calendar in await CalendarService().getAllCalendars())
+        if (isOffered(calendar.id, current: current)) calendar,
+    ];
     if (!context.mounted) return null;
     return showDialog<Timeline>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) => TimelineDialog(
         timeline: timeline,
         calendarId: calendarId,
@@ -82,7 +90,7 @@ class _TimelineDialogState extends State<TimelineDialog> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

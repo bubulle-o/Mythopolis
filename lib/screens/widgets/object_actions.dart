@@ -6,12 +6,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/services/chronology_import.dart';
 import 'package:mythopolis/services/export_service.dart';
+import 'package:mythopolis/services/favorite_service.dart';
 import 'package:mythopolis/services/import_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:mythopolis/models/calendar.dart';
+import 'package:mythopolis/services/calendar_event_service.dart';
 import 'package:mythopolis/services/calendar_service.dart';
+import 'package:mythopolis/services/duplicate_service.dart';
 import 'package:mythopolis/services/rubric_date_service.dart';
 import 'package:mythopolis/models/dictionary.dart';
 import 'package:mythopolis/models/folder.dart';
@@ -32,7 +35,10 @@ import 'package:mythopolis/providers/sheet_provider.dart';
 import 'package:mythopolis/providers/sheet_template_provider.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/screens/widgets/object_menu.dart';
+import 'package:mythopolis/screens/widgets/object_picker.dart';
+import 'package:mythopolis/screens/widgets/object_selection.dart';
 import 'package:mythopolis/screens/widgets/pick_image.dart';
+import 'package:mythopolis/screens/widgets/print_export.dart';
 import 'package:mythopolis/models/timeline.dart';
 import 'package:mythopolis/screens/widgets/scene_timelines_dialog.dart';
 import 'package:mythopolis/screens/widgets/timeline_dialog.dart';
@@ -44,6 +50,9 @@ import 'package:mythopolis/services/scene_participant_service.dart';
 import 'package:mythopolis/services/scene_service.dart';
 import 'package:mythopolis/screens/widgets/event_icon.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/sorting.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:provider/provider.dart';
 
 
@@ -61,27 +70,50 @@ import 'package:provider/provider.dart';
 /// résultats d'une recherche).
 ///
 /// Actions selon le type :
-/// - dossier : Renommer, Déplacer, Supprimer ;
-/// - note, fiche, rubrique, carte, scène : Renommer, Déplacer, Dupliquer,
-///   Supprimer (et, pour une scène : Changer de frises) ;
-/// - template (de fiche ou de rubrique) : Renommer, Dupliquer, Supprimer
-///   (pas rangée en dossier).
+/// - dossier, note, fiche, rubrique, carte, scène : Renommer, Déplacer,
+///   Dupliquer, Supprimer (et, pour une scène : Changer de frises) ;
+/// - template (de fiche ou de rubrique), dictionnaire, calendrier : Renommer,
+///   Dupliquer, Supprimer (pas rangés en dossier) ;
+/// - frise : Renommer, Changer de calendrier, Supprimer.
+///
+/// Ce qui se range dans un dossier a aussi la ligne « Favoris » (voir
+/// FavoriteService).
+///
+/// Un objet du TUTORIEL est en lecture seule : son menu n'a que « Dupliquer
+/// vers… », « Favoris » et « Exporter » (voir [_tutorialActions]), sans les
+/// couleurs ni le design.
 Future<void> showItemMenu(
   BuildContext context,
   Object item,
   Rect iconRect, {
   VoidCallback? onChanged,
-}) {
+}) async {
+  // L'étoile du menu : null pour ce qui ne peut pas être en favori
+  final MenuFavorite? favorite = switch (item) {
+    Folder() || Note() || Sheet() || Rubric() || MapModel() || Scene() => (
+        isFavorite: await FavoriteService().isFavorite(idOf(item)),
+        onChanged: (bool favorite) async {
+          await FavoriteService().setFavorite(idOf(item), favorite);
+          onChanged?.call();
+        },
+      ),
+    _ => null,
+  };
+  if (!context.mounted) return; // écran fermé entre-temps
+
   /// Lance une action, puis prévient l'écran quand elle est finie.
   VoidCallback run(Future<void> Function() action) => () async {
         await action();
         onChanged?.call();
       };
 
+  final bool isLocked = isTutorialId(idOf(item));
   final List<MenuAction> actions = switch (item) {
+    _ when isLocked => _tutorialActions(context, item, run),
     final Folder f => [
         (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameFolder(context, f))),
         (icon: Icons.drive_file_move, label: 'Déplacer', onTap: run(() => _moveFolder(context, f))),
+        (icon: Icons.copy, label: 'Dupliquer', onTap: run(() => _duplicateFolder(context, f))),
         (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteFolder(context, f))),
       ],
     final Note n => [
@@ -132,11 +164,13 @@ Future<void> showItemMenu(
     // Dictionnaire : pas rangé en dossier (onglet de l'accueil)
     final Dictionary d => [
         (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameDictionary(context, d))),
+        (icon: Icons.copy, label: 'Dupliquer', onTap: run(() => _duplicateDictionary(context, d))),
         (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteDictionary(context, d))),
       ],
     // Calendrier : pareil
     final Calendar c => [
         (icon: Icons.edit, label: 'Renommer', onTap: run(() => _renameCalendar(context, c))),
+        (icon: Icons.copy, label: 'Dupliquer', onTap: run(() => _duplicateCalendar(context, c))),
         (icon: Icons.delete, label: 'Supprimer', onTap: run(() => _deleteCalendar(context, c))),
       ],
     // Frise : pareil, avec son calendrier en plus
@@ -172,7 +206,7 @@ Future<void> showItemMenu(
       (
         icon: Icons.ios_share,
         label: 'Exporter',
-        onTap: run(() => _exportItem(context, target.id, target.name)),
+        onTap: run(() => _exportItem(context, item, target.id, target.name)),
       ),
   ];
 
@@ -188,7 +222,6 @@ Future<void> showItemMenu(
       case final Rubric r:
         await context.read<RubricProvider>().setIconStyle(r, style);
       case final MapModel m:
-        // Carte : une seule couleur, celle de la boussole
         await context.read<MapProvider>().setIconStyle(m, style);
       case final Scene s:
         // Scène : une seule couleur, pour l'icône et la frise
@@ -221,7 +254,7 @@ Future<void> showItemMenu(
     bottomActions: bottomActions,
     kind: kindOf(item),
     style: styleOf(item),
-    onStyleChanged: saveStyle,
+    onStyleChanged: isLocked ? null : saveStyle,
     // Scène : son image personnelle, dans l'icône et sur la frise
     image: item is Scene
         ? (
@@ -235,8 +268,71 @@ Future<void> showItemMenu(
         : null,
     // … et son icône, dans les calendriers et sur la frise
     onPickIcon: item is Scene ? () => _pickSceneIcon(context, item.id, onChanged) : null,
+    favorite: favorite,
   );
 }
+
+
+//////////////////////////////////////////////////////
+//               OBJETS DU TUTORIEL                 //
+//////////////////////////////////////////////////////
+
+/// Les actions d'un objet du tutoriel :
+/// - rangé dans un dossier : « Dupliquer vers… » ;
+/// - template, dictionnaire, calendrier (pas dans un dossier) : « Dupliquer » ;
+/// - frise : aucune.
+/// [run] : lance l'action, puis prévient l'écran (voir showItemMenu).
+List<MenuAction> _tutorialActions(
+  BuildContext context,
+  Object item,
+  VoidCallback Function(Future<void> Function() action) run,
+) {
+  MenuAction copy(String label, Future<void> Function() action) =>
+      (icon: Icons.copy, label: label, onTap: run(action));
+
+  return switch (item) {
+    final SheetTemplate t => [copy('Dupliquer', () => _duplicateTemplate(context, t))],
+    final RubricTemplate t => [copy('Dupliquer', () => _duplicateRubricTemplate(context, t))],
+    final Dictionary d => [copy('Dupliquer', () => _duplicateDictionary(context, d))],
+    final Calendar c => [copy('Dupliquer', () => _duplicateCalendar(context, c))],
+    Timeline() => const [],
+    _ => [copy('Dupliquer vers…', () => _duplicateTo(context, item))],
+  };
+}
+
+/// « Dupliquer vers… » : choisit un dossier de l'utilisateur, et y range une
+/// copie de [item], qui se modifie normalement. Un dossier peut aussi aller à
+/// l'accueil.
+Future<void> _duplicateTo(BuildContext context, Object item) => _showMoveDialog(
+      context,
+      title: 'Dupliquer vers…',
+      confirm: 'Dupliquer',
+      current: null,
+      allowRoot: item is Folder,
+      onMove: (destination) async {
+        if (destination == null && item is! Folder) throw Exception('Choisis un dossier.');
+        final String table = switch (item) {
+          Folder() => 'folders',
+          Note() => 'notes',
+          Sheet() => 'sheets',
+          Rubric() => 'rubrics',
+          MapModel() => 'maps',
+          _ => 'scenes',
+        };
+        await DuplicateService().duplicateTo(table, idOf(item), destination);
+        // La copie peut être rangée dans un dossier déjà affiché : on le relit
+        if (!context.mounted) return;
+        if (item is Folder) return context.read<FolderProvider>().loadFolders(destination);
+        final String folder = destination!;
+        await switch (item) {
+          Note() => context.read<NoteProvider>().loadNotes(folder),
+          Sheet() => context.read<SheetProvider>().loadSheets(folder),
+          Rubric() => context.read<RubricProvider>().loadRubrics(folder),
+          MapModel() => context.read<MapProvider>().loadMaps(folder),
+          _ => context.read<SceneProvider>().loadScenes(folder),
+        };
+      },
+    );
 
 /// Choisit et enregistre l'icône de la scène [id]. (Elle est relue : sa
 /// couleur a pu changer depuis que le menu est ouvert.)
@@ -268,19 +364,53 @@ Future<String?> _pickSceneImage(
 //                     EXPORT                       //
 //////////////////////////////////////////////////////
 
-/// « Exporter » : fabrique le fichier `<nom>.mytho` de l'objet [id]
-/// (voir ExportService), puis :
+/// « Exporter » l'objet [item] : fabrique son fichier, puis :
 /// - sur ordinateur : fenêtre « Enregistrer sous… » ;
 /// - sur téléphone : menu « Partager » du système (mail, messagerie,
 ///   Drive, « Enregistrer dans Fichiers »…).
-Future<void> _exportItem(BuildContext context, String id, String name) async {
-  // Récupéré AVANT les attentes : le menu peut être fermé entre-temps
+///
+/// Le fichier est un `.mytho` (voir ExportService). Une fiche, une note, une
+/// carte et une frise peuvent aussi devenir un PDF ou une image (voir
+/// print_export.dart) : une petite fenêtre demande lequel. Un calendrier
+/// propose l'image de ses frises cochées, s'il en a.
+Future<void> _exportItem(BuildContext context, Object item, String id, String name) async {
+  // Récupérés AVANT les attentes : le menu peut être fermé entre-temps
   final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-  messenger.showSnackBar(const SnackBar(content: Text('Préparation de l\'export…')));
+  final OverlayState overlay = Overlay.of(context, rootOverlay: true);
+
+  String? extension = ExportService.extension;
+  if (item is Sheet || item is Note) {
+    extension = await _askExportFormat(context, name, 'pdf');
+  } else if (item is MapModel || item is Timeline) {
+    extension = await _askExportFormat(context, name, 'jpg');
+  } else if (item is Calendar) {
+    // Seulement s'il a des frises cochées (dans l'écran de ses frises)
+    final List<Timeline> timelines = await TimelineService().getTimelinesOf(id);
+    if (!context.mounted) return;
+    if (timelines.any((timeline) => timeline.isShown)) {
+      extension = await _askExportFormat(context, name, 'jpg',
+          question: 'Exporter les frises sélectionnées ?');
+    }
+  }
+  if (extension == null) return; // annulé
+
+  // (Reste affiché tant que ce n'est pas fini : voir hideCurrentSnackBar)
+  messenger.showSnackBar(const SnackBar(
+    content: Text('Préparation de l\'export…'),
+    duration: Duration(minutes: 5),
+  ));
 
   try {
-    final Uint8List bytes = await ExportService().buildExport(id);
-    final String fileName = '${_fileNameOf(name)}.${ExportService.extension}';
+    final Uint8List bytes = extension == ExportService.extension
+        ? await ExportService().buildExport(id)
+        : await switch (item) {
+            final Sheet sheet => sheetPdf(overlay, sheet),
+            final MapModel map => mapJpeg(overlay, map),
+            final Timeline timeline => timelineJpeg(overlay, timeline),
+            Calendar() => calendarTimelinesJpeg(overlay, id),
+            _ => notePdf(overlay, id),
+          };
+    final String fileName = '${_fileNameOf(name)}.$extension';
     messenger.hideCurrentSnackBar();
 
     if (Platform.isAndroid || Platform.isIOS) {
@@ -295,7 +425,7 @@ Future<void> _exportItem(BuildContext context, String id, String name) async {
         fileName: fileName,
         bytes: bytes,
         dialogTitle: 'Exporter « $name »',
-        windowsOptions: const WindowsOptions(saveExtensions: [ExportService.extension]),
+        windowsOptions: WindowsOptions(saveExtensions: [extension]),
       );
       if (saved == null) return; // annulé
       messenger.showSnackBar(SnackBar(content: Text('« $name » exporté.')));
@@ -303,10 +433,50 @@ Future<void> _exportItem(BuildContext context, String id, String name) async {
   } catch (e) {
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(SnackBar(
-      content: Text('Export impossible : ${e.toString().replaceFirst('Exception: ', '')}'),
+      content: Text('Export impossible. ${errorMessage(e)}'),
     ));
   }
 }
+
+/// En quoi exporter [name] ? Retourne l'extension choisie : celle de l'appli,
+/// ou [printable] (« pdf » ou « jpg »). null = annulé. [question] remplace le
+/// nom du format, quand le fichier n'est pas l'objet lui-même.
+Future<String?> _askExportFormat(BuildContext context, String name, String printable,
+        {String? question}) =>
+    showDialog<String>(
+      context: context,
+      builder: (dialogContext) => FramedDialog(
+        title: Text('Exporter « $name »'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(printable == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+                title: Text(question ?? (printable == 'pdf' ? 'PDF' : 'Image JPEG')),
+                subtitle: Text(question == null
+                    ? 'Pour imprimer ou envoyer'
+                    : 'Image JPEG, pour imprimer ou envoyer'),
+                onTap: () => Navigator.pop(dialogContext, printable),
+              ),
+              ListTile(
+                leading: const Icon(Icons.auto_stories),
+                title: const Text('Mythopolis (.mytho)'),
+                subtitle: const Text("Pour l'importer dans Mythopolis"),
+                onTap: () => Navigator.pop(dialogContext, ExportService.extension),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Annuler'),
+          ),
+        ],
+      ),
+    );
 
 /// Import : le calendrier [name] existe déjà ici. Utiliser celui d'ici
 /// (seulement si [isSame] : mêmes réglages), ou ajouter celui du fichier
@@ -396,7 +566,7 @@ Future<bool> importFromFile(BuildContext context, String? destination) async {
   } catch (e) {
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(SnackBar(
-      content: Text('Import impossible : ${e.toString().replaceFirst('Exception: ', '')}'),
+      content: Text('Import impossible. ${errorMessage(e)}'),
     ));
     return false;
   }
@@ -414,34 +584,34 @@ String _fileNameOf(String name) {
 //                  OUTILS COMMUNS                  //
 //////////////////////////////////////////////////////
 
-/// Affiche une erreur en bas de l'écran (sans "Exception: ").
-void _showError(BuildContext context, Object error) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
-  );
-}
+/// Affiche une erreur en bas de l'écran.
+void _showError(BuildContext context, Object error) => showErrorMessage(context, error);
 
-/// Fenêtre à un seul champ (renommer) : [initial] prérempli ; la touche
-/// Entrée fait comme le bouton [confirm]. [onSubmit] reçoit le texte ;
-/// une erreur est affichée et la fenêtre reste ouverte.
+/// Fenêtre à un seul champ (renommer) : [initial], le nom actuel, est
+/// prérempli et sélectionné (taper le remplace, cliquer dedans permet de le
+/// corriger) ; la touche Entrée fait comme le bouton [confirm]. [onSubmit]
+/// reçoit le texte ; une erreur est affichée et la fenêtre reste ouverte.
+/// Nom inchangé : la fenêtre se ferme, sans rien enregistrer.
 Future<void> _showTextDialog(
   BuildContext context, {
   required String title,
   required String hint,
   required String confirm,
-  String initial = '',
+  required String initial,
   required Future<void> Function(String text) onSubmit,
 }) {
-  final TextEditingController controller = TextEditingController(text: initial);
+  final TextEditingController controller = TextEditingController(text: initial)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
   // Anti double-clic : bouton bloqué 0,5 s après un clic (voir ClickCooldown)
   final ClickCooldown cooldown = ClickCooldown();
   return showDialog(
     context: context,
+    barrierDismissible: false, // un clic à côté ne perd pas la saisie
     builder: (dialogContext) {
       Future<void> submit() async {
         if (controller.text.trim().isEmpty) return;
         try {
-          await onSubmit(controller.text);
+          if (controller.text.trim() != initial.trim()) await onSubmit(controller.text);
           if (dialogContext.mounted) Navigator.pop(dialogContext);
         } catch (e) {
           if (dialogContext.mounted) _showError(dialogContext, e);
@@ -521,22 +691,28 @@ Future<void> _showDeleteDialog(
 
 /// Fenêtre « Déplacer vers… » : l'arborescence des dossiers (chacun avec
 /// son icône), le dossier [current] sélectionné au départ.
-/// [excludeId] : dossier à cacher avec tout son contenu (on ne déplace
-/// pas un dossier dans lui-même). [allowRoot] : propose aussi « Bureau »
-/// (la racine, null). [onMove] reçoit la destination choisie.
+/// [excludeIds] : dossiers à cacher avec tout leur contenu (on ne déplace
+/// pas un dossier dans lui-même). [allowRoot] : propose aussi « Accueil »
+/// (la racine, null). [onMove] reçoit la destination choisie. La barre de
+/// recherche est celle de ObjectTreeList. Les dossiers du tutoriel ne sont
+/// jamais proposés : on ne peut rien y ranger.
 /// ([title] et [confirm] changent quand elle sert à autre chose que déplacer.)
 Future<void> _showMoveDialog(
   BuildContext context, {
   String title = 'Déplacer vers...',
   String confirm = 'Déplacer',
   required String? current,
-  String? excludeId,
+  Set<String> excludeIds = const {},
   bool allowRoot = false,
   required Future<void> Function(String? destination) onMove,
 }) async {
   final List<Folder> allFolders = await context.read<FolderProvider>().getAllFolders();
   if (!context.mounted) return;
-  final List<({Folder folder, int depth})> tree = _folderTree(allFolders, null, 0, excludeId);
+  final List<ObjectNode> tree = _folderTree(allFolders, null, 0, '', {
+    ...excludeIds,
+    for (final Folder folder in allFolders)
+      if (isTutorialId(folder.id)) folder.id,
+  });
   String? selectedId = current;
   // Anti double-clic : « Déplacer » bloqué 0,5 s après un clic
   final ClickCooldown cooldown = ClickCooldown();
@@ -557,25 +733,19 @@ Future<void> _showMoveDialog(
         content: SizedBox(
           width: 300,
           height: 400,
-          child: ListView(
-            children: [
-              // Option racine (sans dossier parent)
-              if (allowRoot)
-                ListTile(
-                  leading: const Icon(Icons.home),
-                  title: const Text('Bureau'),
-                  selected: selectedId == null,
-                  onTap: () => setState(() => selectedId = null),
-                ),
-              for (final entry in tree)
-                ListTile(
-                  contentPadding: EdgeInsets.only(left: 16.0 + entry.depth * 20),
-                  leading: objectIconOf(entry.folder), // sa propre icône
-                  title: Text(entry.folder.name),
-                  selected: selectedId == entry.folder.id,
-                  onTap: () => setState(() => selectedId = entry.folder.id),
-                ),
-            ],
+          child: ObjectTreeList(
+            tree: tree,
+            selectedId: selectedId ?? '',
+            onTap: (node) => setState(() => selectedId = node.id),
+            // Option racine (sans dossier parent)
+            header: allowRoot
+                ? ListTile(
+                    leading: const Icon(Icons.home),
+                    title: const Text('Accueil'),
+                    selected: selectedId == null,
+                    onTap: () => setState(() => selectedId = null),
+                  )
+                : null,
           ),
         ),
         actions: [
@@ -599,14 +769,16 @@ Future<void> _showMoveDialog(
 }
 
 /// L'arborescence des dossiers sous [parentId], à plat, avec la
-/// profondeur de chacun. [excludeId] : dossier sauté avec ses descendants.
-List<({Folder folder, int depth})> _folderTree(
-    List<Folder> allFolders, String? parentId, int depth, String? excludeId) {
+/// profondeur de chacun. [path] : le chemin de [parentId]. [excludeIds] :
+/// dossiers sautés avec leurs descendants.
+List<ObjectNode> _folderTree(
+    List<Folder> allFolders, String? parentId, int depth, String path, Set<String> excludeIds) {
   return [
     for (final Folder folder in allFolders)
-      if (folder.parentFolder == parentId && folder.id != excludeId) ...[
-        (folder: folder, depth: depth),
-        ..._folderTree(allFolders, folder.id, depth + 1, excludeId),
+      if (folder.parentFolder == parentId && !excludeIds.contains(folder.id)) ...[
+        (id: folder.id, name: folder.name, depth: depth, path: path, item: folder),
+        ..._folderTree(
+            allFolders, folder.id, depth + 1, pathInside(path, folder.name), excludeIds),
       ],
   ];
 }
@@ -622,6 +794,134 @@ Future<void> _tryOrShow(BuildContext context, Future<void> Function() action) as
 
 
 //////////////////////////////////////////////////////
+//        PLUSIEURS OBJETS À LA FOIS                //
+//////////////////////////////////////////////////////
+
+// Les boutons de la barre de sélection (voir SelectionBar).
+
+/// Le dossier où est rangé [item] (null = l'accueil).
+String? _parentOf(Object item) => switch (item) {
+      final Folder f => f.parentFolder,
+      final Note n => n.parentFolder,
+      final Sheet s => s.parentFolder,
+      final Rubric r => r.parentFolder,
+      final MapModel m => m.parentFolder,
+      final Scene s => s.parentFolder,
+      _ => null,
+    };
+
+/// « Déplacer » : tous les objets de [selection] dans un même dossier.
+/// « Accueil » n'est proposé que s'il n'y a que des dossiers.
+Future<void> moveSelection(BuildContext context, ObjectSelection selection) async {
+  final List<Object> items = selection.items;
+  final List<Folder> folders = items.whereType<Folder>().toList();
+  final List<String> failures = [];
+
+  await _showMoveDialog(
+    context,
+    current: _parentOf(items.first),
+    excludeIds: {for (final Folder folder in folders) folder.id},
+    allowRoot: folders.length == items.length,
+    onMove: (destination) async {
+      for (final Object item in items) {
+        if (_parentOf(item) == destination) continue; // déjà là
+        if (!context.mounted) return;
+        try {
+          await _moveItem(context, item, destination);
+          selection.remove(item);
+        } catch (e) {
+          failures.add(errorMessage(e)); // les autres continuent
+        }
+      }
+      // Tout est à sa place : fin de la sélection
+      if (failures.isEmpty) selection.clear();
+    },
+  );
+  selection.onActionDone?.call();
+  if (context.mounted) _showFailures(context, failures, 'déplacé');
+}
+
+/// Déplace [item] dans le dossier [destination] (null = l'accueil, pour un
+/// dossier seulement).
+Future<void> _moveItem(BuildContext context, Object item, String? destination) async {
+  if (item is Folder) {
+    return context.read<FolderProvider>().changeFolder(item.id, null, destination);
+  }
+  if (destination == null) return;
+  switch (item) {
+    case final Note n:
+      // Texte : null = on garde celui de la base (voir _renameNote)
+      await context.read<NoteProvider>().changeNote(n.id, null, destination, null);
+    case final Sheet s:
+      await context.read<SheetProvider>().moveSheet(s, destination);
+    case final Rubric r:
+      await context.read<RubricProvider>().moveRubric(r, destination);
+    case final MapModel m:
+      await context.read<MapProvider>().moveMap(m, destination);
+    case final Scene s:
+      await context.read<SceneProvider>().moveScene(s, destination);
+  }
+}
+
+/// « Supprimer » : tous les objets de [selection], après UNE confirmation.
+Future<void> deleteSelection(BuildContext context, ObjectSelection selection) async {
+  final List<Object> items = selection.items;
+  final List<String> failures = [];
+  final String content = items.any((item) => item is Folder)
+      ? 'Tout le contenu des dossiers sera supprimé aussi. '
+      : '';
+
+  await _showDeleteDialog(
+    context,
+    title: items.length == 1 ? 'Supprimer cet objet ?' : 'Supprimer ces ${items.length} objets ?',
+    message: '${items.map((item) => '« ${nameOf(item)} »').join(', ')}.\n\n'
+        '${content}Cette action est irréversible.',
+    onConfirm: () async {
+      for (final Object item in items) {
+        if (!context.mounted) return;
+        try {
+          await _deleteItem(context, item);
+          selection.remove(item);
+        } catch (e) {
+          failures.add(errorMessage(e)); // les autres continuent
+        }
+      }
+    },
+  );
+  selection.onActionDone?.call();
+  if (context.mounted) _showFailures(context, failures, 'supprimé');
+}
+
+Future<void> _deleteItem(BuildContext context, Object item) async {
+  switch (item) {
+    case final Folder f:
+      await context.read<FolderProvider>().deleteFolder(f.id, f.parentFolder);
+    case final Note n:
+      await context.read<NoteProvider>().deleteNote(n.id, n.parentFolder);
+    case final Sheet s:
+      await context.read<SheetProvider>().deleteSheet(s);
+    case final Rubric r:
+      await context.read<RubricProvider>().deleteRubric(r);
+    case final MapModel m:
+      await context.read<MapProvider>().deleteMap(m);
+    case final Scene s:
+      await context.read<SceneProvider>().deleteScene(s);
+  }
+}
+
+/// Ce qui a échoué (ex. nom déjà pris dans l'autre dossier). Ces objets
+/// restent sélectionnés. [done] : « déplacé » ou « supprimé ».
+void _showFailures(BuildContext context, List<String> failures, String done) {
+  if (failures.isEmpty) return;
+  final String count = failures.length == 1
+      ? "1 objet n'a pas été $done."
+      : "${failures.length} objets n'ont pas été ${done}s.";
+  // (toSet : le même message n'est écrit qu'une fois)
+  _showError(context, '$count ${failures.toSet().join(' ')}');
+}
+
+
+//////////////////////////////////////////////////////
 //                    DOSSIERS                      //
 //////////////////////////////////////////////////////
 
@@ -630,19 +930,25 @@ Future<void> _renameFolder(BuildContext context, Folder folder) => _showTextDial
       title: 'Renommer le dossier',
       hint: 'Nouveau nom',
       confirm: 'Renommer',
+      initial: folder.name, // prérempli avec le nom actuel
       onSubmit: (name) =>
           context.read<FolderProvider>().changeFolder(folder.id, name, folder.parentFolder),
     );
 
-/// Un dossier peut aller à la racine (« Bureau »), mais pas en lui-même.
+/// Un dossier peut aller à la racine (« Accueil »), mais pas en lui-même.
 Future<void> _moveFolder(BuildContext context, Folder folder) => _showMoveDialog(
       context,
       current: folder.parentFolder,
-      excludeId: folder.id,
+      excludeIds: {folder.id},
       allowRoot: true,
       onMove: (destination) =>
           context.read<FolderProvider>().changeFolder(folder.id, null, destination),
     );
+
+/// Copie « nom (copie) » du dossier et de tout son contenu, au même endroit.
+/// Les liens entre les objets copiés mènent aux copies.
+Future<void> _duplicateFolder(BuildContext context, Folder folder) =>
+    _tryOrShow(context, () => context.read<FolderProvider>().duplicateFolder(folder));
 
 Future<void> _deleteFolder(BuildContext context, Folder folder) => _showDeleteDialog(
       context,
@@ -662,6 +968,7 @@ Future<void> _renameNote(BuildContext context, Note note) => _showTextDialog(
       title: 'Renommer la note',
       hint: 'Nouveau nom',
       confirm: 'Renommer',
+      initial: note.name, // prérempli avec le nom actuel
       onSubmit: (name) => context
           .read<NoteProvider>()
           // Texte : null = on garde celui de la base (les notes des
@@ -904,6 +1211,10 @@ Future<void> _renameDictionary(BuildContext context, Dictionary dictionary) => _
       onSubmit: (name) => DictionaryService().renameDictionary(dictionary.id, name),
     );
 
+/// Copie « nom (copie) » du dictionnaire, avec tous ses mots.
+Future<void> _duplicateDictionary(BuildContext context, Dictionary dictionary) =>
+    _tryOrShow(context, () => DuplicateService().duplicateDictionary(dictionary.id));
+
 /// Supprime le dictionnaire et tous ses mots ; là où ses mots sont cités,
 /// ils redeviennent du texte simple.
 Future<void> _deleteDictionary(BuildContext context, Dictionary dictionary) => _showDeleteDialog(
@@ -927,6 +1238,44 @@ Future<void> _renameCalendar(BuildContext context, Calendar calendar) => _showTe
       confirm: 'Renommer',
       initial: calendar.name, // prérempli avec le nom actuel
       onSubmit: (name) => CalendarService().renameCalendar(calendar.id, name),
+    );
+
+/// Copie « nom (copie) » du calendrier et de ses réglages. S'il a des
+/// évènements ou des naissances, demande si on veut les copier aussi.
+Future<void> _duplicateCalendar(BuildContext context, Calendar calendar) =>
+    _tryOrShow(context, () async {
+      final bool hasEvents = (await CalendarEventService().getEvents(calendar.id)).isNotEmpty;
+      if (!context.mounted) return;
+      final bool? withEvents = hasEvents ? await _askKeepEvents(context, calendar.name) : false;
+      if (withEvents == null) return; // annulé
+      await DuplicateService().duplicateCalendar(calendar.id, withEvents: withEvents);
+    });
+
+/// true = copier les évènements, false = réglages seulement, null = annulé.
+Future<bool?> _askKeepEvents(BuildContext context, String name) => showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => FramedDialog(
+        title: Text('Dupliquer « $name »'),
+        content: const SizedBox(
+          width: 360,
+          child: Text('Garder aussi ses évènements et ses naissances dans la copie ? '
+              '(Ses réglages sont toujours copiés.)'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Sans'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Garder'),
+          ),
+        ],
+      ),
     );
 
 /// Supprime le calendrier, avec sa semaine et ses mois. Prévient si des

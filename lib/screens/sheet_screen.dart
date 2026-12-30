@@ -1,3 +1,5 @@
+import 'dart:ui' show AppExitResponse; // réponse à la fermeture de l'appli
+
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/page_model.dart';
 import 'package:mythopolis/models/sheet.dart';
@@ -6,15 +8,19 @@ import 'package:mythopolis/providers/page_provider.dart';
 import 'package:mythopolis/screens/modify_template_screen.dart';
 import 'package:mythopolis/services/sheet_template_service.dart';
 import 'package:mythopolis/screens/page_management_mixin.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/ornate_title.dart';
 import 'package:mythopolis/screens/widgets/page_canvas.dart';
 import 'package:mythopolis/screens/widgets/page_panel.dart';
+import 'package:mythopolis/screens/widgets/save_before_leaving.dart';
+import 'package:mythopolis/providers/text_zone_provider.dart';
 import 'package:mythopolis/screens/widgets/template_page_picker_dialog.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/providers/settings_provider.dart';
 import 'package:mythopolis/utils/route_observer.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:provider/provider.dart';
 
 
@@ -48,9 +54,15 @@ class _SheetScreenState extends State<SheetScreen> with PageManagementMixin, Rou
   late bool _isEditing = widget.startInEditMode;
   bool _showPagePanel = false;
 
+  /// Fiche du tutoriel : lecture seule, sans crayon.
+  bool get _isLocked => isTutorialId(widget.sheet.id);
+
   /// La template d'où vient la fiche, pour le bouton « Modifier la
   /// template ». null : pas encore chargée, ou supprimée (bouton caché).
   SheetTemplate? _template;
+
+  /// Prévenu quand on ferme l'appli : un texte pas enregistré est signalé.
+  late final AppLifecycleListener _exitListener;
 
 
   //////////////////////////////////////////////////////
@@ -65,12 +77,18 @@ class _SheetScreenState extends State<SheetScreen> with PageManagementMixin, Rou
     // Charge les pages de la fiche
     Future.microtask(_loadPages);
     _loadTemplate();
+    _exitListener = AppLifecycleListener(
+      onExitRequested: () async => await _saveTexts()
+          ? AppExitResponse.exit // l'appli se ferme
+          : AppExitResponse.cancel, // « Rester » : elle reste ouverte
+    );
   }
 
   /// Charge la template de la fiche (si elle existe encore).
   Future<void> _loadTemplate() async {
     final String? templateId = widget.sheet.templateId;
-    if (templateId == null) return; // template supprimée
+    // Template supprimée, ou du tutoriel (elle ne se modifie pas)
+    if (templateId == null || isTutorialId(templateId)) return;
     try {
       final SheetTemplate template = await SheetTemplateService().loadTemplate(templateId);
       if (mounted) setState(() => _template = template);
@@ -92,6 +110,7 @@ class _SheetScreenState extends State<SheetScreen> with PageManagementMixin, Rou
 
   @override
   void dispose() {
+    _exitListener.dispose();
     appRouteObserver.unsubscribe(this);
     super.dispose();
   }
@@ -106,11 +125,57 @@ class _SheetScreenState extends State<SheetScreen> with PageManagementMixin, Rou
 
 
   //////////////////////////////////////////////////////
+  //              QUITTER SANS RIEN PERDRE            //
+  //////////////////////////////////////////////////////
+
+  // Un texte est enregistré à chaque lettre tapée : presque toujours, il n'y
+  // a rien à faire ici. Mais si une écriture a échoué (disque plein…), on
+  // réessaie avant de quitter, et on demande quoi faire si ça échoue encore
+  // (la même fenêtre que pour les notes, voir saveBeforeLeaving).
+
+  /// Retourne true si on peut quitter l'édition.
+  Future<bool> _saveTexts() async {
+    final TextZoneProvider texts = context.read<TextZoneProvider>();
+    final bool canLeave = await saveBeforeLeaving(context, texts.saveUnsaved);
+    if (canLeave) texts.forgetUnsaved(); // (« Quitter sans enregistrer »)
+    return canLeave;
+  }
+
+  /// Bouton retour.
+  Future<void> _leave() async {
+    final bool canLeave = await _saveTexts();
+    // (isCurrent : pas déjà en train de se fermer, ex. deux clics rapides)
+    if (!canLeave || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    Navigator.pop(context);
+  }
+
+  /// Bouton lecture ↔ édition.
+  Future<void> _toggleEditing() async {
+    if (_isEditing && !await _saveTexts()) return; // « Rester »
+    if (mounted) setState(() => _isEditing = !_isEditing);
+  }
+
+
+  //////////////////////////////////////////////////////
   //                     BUILD                        //
   //////////////////////////////////////////////////////
 
+  /// L'écran ; PopScope : le retour passe par [_leave].
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _leave();
+      },
+      child: AppShortcuts(
+        onToggleEdit: _isLocked ? null : _toggleEditing, // Ctrl+E
+        child: _buildScreen(context),
+      ),
+    );
+  }
+
+  Widget _buildScreen(BuildContext context) {
     // Le provider peut encore contenir les pages d'une autre fiche ou
     // template pendant le chargement : on ne garde que les nôtres.
     final List<PageModel> pages = context
@@ -153,11 +218,12 @@ class _SheetScreenState extends State<SheetScreen> with PageManagementMixin, Rou
             onPressed: () => setState(() => _showPagePanel = !_showPagePanel),
           ),
           // Bascule lecture ↔ édition
-          IconButton(
-            icon: Icon(_isEditing ? Icons.remove_red_eye_rounded : Icons.edit),
-            tooltip: _isEditing ? 'Lecture' : 'Modifier',
-            onPressed: () => setState(() => _isEditing = !_isEditing),
-          ),
+          if (!_isLocked)
+            IconButton(
+              icon: Icon(_isEditing ? Icons.remove_red_eye_rounded : Icons.edit),
+              tooltip: _isEditing ? 'Lecture (Ctrl+E)' : 'Modifier (Ctrl+E)',
+              onPressed: _toggleEditing,
+            ),
         ],
       ),
       body: Stack(

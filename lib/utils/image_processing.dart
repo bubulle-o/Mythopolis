@@ -95,6 +95,56 @@ ShrunkImage? shrinkImage(Uint8List bytes, int maxSide) {
   );
 }
 
+/// Allège une image d'origine qu'on garde pour plus tard (bannières) : réduite
+/// à [maxSide] au plus (voir [shrinkImage]). Si le résultat n'est pas plus
+/// léger, l'image est gardée telle quelle, avec son [extension].
+/// Retourne null si illisible.
+EncodedImage? lightenOriginal(Uint8List bytes, String extension, int maxSide) {
+  final ShrunkImage? light = shrinkImage(bytes, maxSide);
+  if (light == null) return null;
+  if (light.bytes.length >= bytes.length) return (bytes: bytes, extension: extension);
+  return (bytes: light.bytes, extension: light.extension);
+}
+
+/// Réduit une image TRANSPARENTE pour que son plus grand côté fasse au plus
+/// [maxSide] pixels (déjà assez petite : retournée telle quelle).
+///
+/// copyResize mélange les couleurs des pixels voisins, même celles des pixels
+/// invisibles (souvent noirs) : les bords deviendraient foncés. On donne donc
+/// d'abord à chaque couleur un poids égal à son opacité, et on l'enlève après.
+img.Image shrinkTransparent(img.Image source, int maxSide) {
+  final int longest = math.max(source.width, source.height);
+  if (longest <= maxSide) return source;
+
+  // Copie en 4 canaux de 8 bits (rouge, vert, bleu, transparence)
+  final img.Image weighted = source.convert(format: img.Format.uint8, numChannels: 4);
+  for (final pixel in weighted) {
+    final double opacity = pixel.a / 255;
+    pixel
+      ..r = (pixel.r * opacity).round()
+      ..g = (pixel.g * opacity).round()
+      ..b = (pixel.b * opacity).round();
+  }
+
+  final double ratio = maxSide / longest;
+  final img.Image small = img.copyResize(
+    weighted,
+    width: math.max(1, (source.width * ratio).round()),
+    height: math.max(1, (source.height * ratio).round()),
+    interpolation: img.Interpolation.average,
+  );
+
+  for (final pixel in small) {
+    if (pixel.a == 0) continue; // invisible : sa couleur ne compte pas
+    final double opacity = pixel.a / 255;
+    pixel
+      ..r = math.min(255, (pixel.r / opacity).round())
+      ..g = math.min(255, (pixel.g / opacity).round())
+      ..b = math.min(255, (pixel.b / opacity).round());
+  }
+  return small;
+}
+
 /// Vrai si au moins un pixel n'est pas complètement opaque.
 bool _hasTransparency(img.Image image) {
   if (!image.hasAlpha) return false;
@@ -144,11 +194,12 @@ img.Image rotateAndCrop(img.Image image, CropArea crop) {
 //////////////////////////////////////////////////////
 // (Voir UserGraphism : couches d'icônes, jauges, formes.)
 
-/// N'importe quelle image (PNG, JPEG…) → PNG. Null si illisible.
-Uint8List? toPng(Uint8List bytes) {
+/// N'importe quelle image (PNG, JPEG…) → PNG, réduit pour que son plus grand
+/// côté fasse au plus [maxSide] pixels. Null si illisible.
+Uint8List? toPng(Uint8List bytes, int maxSide) {
   final img.Image? decoded = img.decodeImage(bytes);
   if (decoded == null) return null;
-  return img.encodePng(img.bakeOrientation(decoded));
+  return img.encodePng(shrinkTransparent(img.bakeOrientation(decoded), maxSide));
 }
 
 /// La partie visible d'une forme (PNG transparent) : le rectangle qui

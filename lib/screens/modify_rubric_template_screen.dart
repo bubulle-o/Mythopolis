@@ -16,6 +16,7 @@ import 'package:mythopolis/screens/widgets/rubric_template_dialogs.dart';
 import 'package:mythopolis/services/rubric_template_service.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
+import 'package:mythopolis/utils/error_message.dart';
 import 'package:provider/provider.dart';
 
 
@@ -1291,7 +1292,7 @@ class _ModifyRubricTemplateScreenState extends State<ModifyRubricTemplateScreen>
         ),
       ),
       child: MouseRegion(
-        cursor: SystemMouseCursors.grab,
+        cursor: SystemMouseCursors.move,
         child: Padding(
           padding: const EdgeInsets.all(8),
           child: Icon(Icons.drag_handle, size: size),
@@ -1516,7 +1517,7 @@ class _ModifyRubricTemplateScreenState extends State<ModifyRubricTemplateScreen>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

@@ -1,4 +1,5 @@
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/favorite_service.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
@@ -64,12 +65,15 @@ class FolderService {
     });
   }
 
-  /// Retourne les enfants directs d'un dossier (null = racine).
+  /// Retourne les enfants directs d'un dossier (null = racine), ou les
+  /// dossiers favoris (voir FavoriteService.inFolder).
   Future<List<Folder>> getDescendants(String? folderId) async {
     final db = await DatabaseHelper().database;
-    List<Map<String, Object?>> descendantsMap = folderId == null
-        ? await db.rawQuery('SELECT * FROM folders WHERE parentFolder is null')
-        : await db.rawQuery('SELECT * FROM folders WHERE parentFolder = ?', [folderId]);
+    final folder = folderId == null
+        ? (where: 'parentFolder IS NULL', args: const <Object?>[])
+        : FavoriteService.inFolder(folderId);
+    final descendantsMap =
+        await db.query('folders', where: folder.where, whereArgs: folder.args);
 
     return descendantsMap.map((data) => Folder.fromMap(data)).toList();
   }
@@ -80,9 +84,9 @@ class FolderService {
   /// un autre porte déjà son nom est donc refusé.
   /// [newName] null : le nom ne change pas.
   /// [newParent] : le dossier parent VOULU, toujours donné en entier ;
-  /// null = la RACINE (« Bureau »). Pour un simple renommage, on passe donc
+  /// null = la RACINE (« Accueil »). Pour un simple renommage, on passe donc
   /// le parent actuel. (Avant, null voulait dire « garder le parent
-  /// actuel » : déplacer un dossier vers « Bureau » ne faisait rien.)
+  /// actuel » : déplacer un dossier vers « Accueil » ne faisait rien.)
   Future<void> changeFolder(String id, String? newName, String? newParent) async {
     final db = await DatabaseHelper().database;
     Folder folder = await loadFolder(id);

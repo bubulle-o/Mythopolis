@@ -21,6 +21,7 @@ import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -97,8 +98,8 @@ class RubricTemplateService {
   /// Toutes les templates de rubrique, triées par nom.
   Future<List<RubricTemplate>> getAllTemplates() async {
     final db = await DatabaseHelper().database;
-    final rows = await db.query('rubricTemplates', orderBy: 'name ASC');
-    return rows.map(RubricTemplate.fromMap).toList();
+    final rows = await db.query('rubricTemplates');
+    return sortRows(rows).map(RubricTemplate.fromMap).toList();
   }
 
   /// Renomme une template. Lève une exception si le nom est vide ou pris

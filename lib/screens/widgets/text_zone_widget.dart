@@ -243,7 +243,8 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
       document = Document.fromJson(jsonDecode(_placeholderJson));
     }
 
-    _controller = QuillController(
+    // Copier-coller sous Windows, sans les images (voir quill_clipboard.dart)
+    _controller = TextOnlyQuillController(
       document: document,
       selection: const TextSelection.collapsed(offset: 0),
       // Règles de saisie selon le mode :
@@ -258,8 +259,6 @@ class _TextZoneWidgetState extends State<TextZoneWidget> {
           : (_isFixedText ? null : (index, length, data) => false),
       // Lecture : texte sélectionnable et défilable, mais pas modifiable
       readOnly: _isReading,
-      // Copier-coller qui marche sous Windows (voir quill_clipboard.dart)
-      config: appQuillControllerConfig,
     );
 
     // Chaque changement (style, ou texte tapé pour un texte fixe) est

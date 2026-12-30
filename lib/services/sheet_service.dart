@@ -3,6 +3,7 @@ import 'package:mythopolis/models/page_model.dart';
 import 'package:mythopolis/models/sheet.dart';
 import 'package:mythopolis/models/sheet_template.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/favorite_service.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
@@ -12,6 +13,7 @@ import 'package:mythopolis/services/sheet_template_service.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/tutorial_ids.dart';
 
 /// Service responsable des opérations CRUD sur les fiches.
@@ -214,17 +216,16 @@ class SheetService {
   /// Toutes les fiches (arborescence du sélecteur de liens).
   Future<List<Sheet>> getAllSheets() async {
     final db = await DatabaseHelper().database;
-    final maps = await db.rawQuery('SELECT * FROM sheets ORDER BY name ASC');
-    return maps.map((data) => Sheet.fromMap(data)).toList();
+    final rows = await db.query('sheets');
+    return sortRows(rows).map((data) => Sheet.fromMap(data)).toList();
   }
 
   /// Fiches d'un dossier, triées par nom.
   Future<List<Sheet>> getSheetsFromFolder(String parentFolder) async {
     final db = await DatabaseHelper().database;
-    final maps = await db.rawQuery(
-      'SELECT * FROM sheets WHERE parentFolder = ? ORDER BY name ASC',
-      [parentFolder],
-    );
+    final folder = FavoriteService.inFolder(parentFolder);
+    final maps = await db.query('sheets',
+        where: folder.where, whereArgs: folder.args, orderBy: 'name ASC');
     return maps.map((data) => Sheet.fromMap(data)).toList();
   }
 }

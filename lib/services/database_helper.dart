@@ -1,11 +1,8 @@
-import 'dart:io';
-
 import 'package:mythopolis/models/rating_zone.dart';
 import 'package:mythopolis/models/sheet_template.dart';
 import 'package:mythopolis/models/tag.dart';
 import 'package:mythopolis/services/app_storage.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:path/path.dart';
 
 
 //////////////////////////////////////////////////////
@@ -45,12 +42,11 @@ class DatabaseHelper {
 
   /// Version actuelle du schéma. À augmenter de 1 à chaque changement
   /// de structure, en ajoutant l'étape correspondante dans _migrate.
-  static const int _schemaVersion = 60;
+  static const int _schemaVersion = 62;
 
   Future<Database> _initDatabase() async {
     // La base est dans le dossier de l'appli (voir AppStorage)
     final String path = await AppStorage.databasePath();
-    await _moveOldDatabase(path);
 
     return await openDatabase(
       path,
@@ -68,17 +64,6 @@ class DatabaseHelper {
         await db.execute('PRAGMA foreign_keys = ON');
       },
     );
-  }
-
-
-  /// Avant, la base était dans le dossier par défaut de sqflite (pendant le
-  /// développement : `.dart_tool` du projet, effaçable par `flutter clean`).
-  /// Au premier lancement après le changement, on la COPIE dans le dossier
-  /// de l'appli ; l'ancienne reste en place comme sauvegarde.
-  Future<void> _moveOldDatabase(String newPath) async {
-    if (await File(newPath).exists()) return; // déjà fait
-    final File oldFile = File(join(await getDatabasesPath(), 'database.db'));
-    if (await oldFile.exists()) await oldFile.copy(newPath);
   }
 
 
@@ -1347,6 +1332,23 @@ class DatabaseHelper {
     if (from < 60) {
       // Le nom d'un dessin de pin, comme calendarEvents.icon (NULL = aucune)
       await db.execute('ALTER TABLE scenes ADD COLUMN icon TEXT');
+    }
+
+    // ── v60 → v61 : favoris ──
+    if (from < 61) {
+      // Une ligne = un objet en favori (voir FavoriteService). Pas de clé
+      // étrangère, comme objectTags : LinkCleaner retire les objets supprimés.
+      await db.execute('CREATE TABLE favorites(objectId TEXT PRIMARY KEY)');
+    }
+
+    // ── v61 → v62 : le globe de la carte du tutoriel ──
+    if (from < 62) {
+      // Elle datait d'avant les globes (le pied seul). Elle reçoit l'icône
+      // d'une nouvelle carte : pied blanc, fond en marbre sombre, dessin
+      // doré. Les cartes de l'utilisateur ne changent pas.
+      await db.execute("UPDATE maps SET iconDesign = 'Europe_et_Afrique', "
+          "iconColors = '4294967295,19211826,30715703' "
+          "WHERE id = 'map_tuto_000001' AND iconDesign = 'default'");
     }
   }
 

@@ -14,6 +14,7 @@ import 'package:mythopolis/models/scene_participant.dart';
 import 'package:mythopolis/models/scene_time.dart';
 import 'package:mythopolis/models/timeline.dart';
 import 'package:mythopolis/screens/note_edit_screen.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/banner_menu.dart';
 import 'package:mythopolis/screens/widgets/calendar_date_dialog.dart';
@@ -49,6 +50,8 @@ import 'package:mythopolis/utils/quill_clipboard.dart';
 import 'package:mythopolis/utils/route_observer.dart';
 import 'package:mythopolis/utils/text_textures.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -79,6 +82,9 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
   final SceneService _service = SceneService();
 
   late bool _editMode = widget.startInEditMode;
+
+  /// Scène du tutoriel : lecture seule, sans crayon.
+  bool get _isLocked => isTutorialId(widget.scene.id);
 
   /// La scène complète et sa note liée, relues en base (null : pas encore
   /// lue / pas de note).
@@ -301,16 +307,13 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
       return true;
     } catch (e) {
       _hasUnsavedChanges = true; // nouvel essai à la prochaine occasion
-      if (mounted) _showError("La scène n'a pas pu être enregistrée : $e");
+      if (mounted) _showError("La scène n'a pas pu être enregistrée. ${errorMessage(e)}");
       return false;
     }
   }
 
-  void _showError(Object error) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
-    );
-  }
+  /// Affiche une erreur, ou un simple message, en bas de l'écran.
+  void _showError(Object error) => showErrorMessage(context, error);
 
 
   //////////////////////////////////////////////////////
@@ -343,7 +346,8 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
       // Seulement les notes, donc sans décalage
       tree: [
         for (final ObjectNode node in tree)
-          if (node.item is Note) (id: node.id, name: node.name, depth: 0, item: node.item),
+          if (node.item is Note)
+            (id: node.id, name: node.name, depth: 0, path: node.path, item: node.item),
       ],
     );
     if (chosen == null || !mounted) return; // annulé
@@ -442,6 +446,7 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (_) => SceneTimeDialog(
         initial: scene.time,
         calendars: calendars,
@@ -476,12 +481,19 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
 
     final List<Scene> scenes = await _service.getScenesOfTimeline(timelineId);
     if (!mounted) return;
+    // Où chaque scène est rangée (montré pendant une recherche)
+    final Map<String, String> paths = {
+      for (final ObjectNode node in await loadObjectTree(context, withScenes: true))
+        node.id: node.path,
+    };
+    if (!mounted) return;
     final ObjectNode? other = await showObjectPicker(
       context,
       title: '${kind.label}…',
       tree: [
         for (final Scene other in scenes)
-          if (other.id != scene.id) (id: other.id, name: other.name, depth: 0, item: other),
+          if (other.id != scene.id)
+            (id: other.id, name: other.name, depth: 0, path: paths[other.id] ?? '', item: other),
       ],
     );
     if (other == null) return;
@@ -549,6 +561,7 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (_) => ParticipantEditDialog(
         scene: scene,
         initial: participant,
@@ -566,6 +579,7 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
     if (!mounted) return;
     final SceneField? saved = await showDialog<SceneField>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (_) => SceneFieldDialog(initial: field, calendars: calendars),
     );
     if (saved == null) return; // annulé
@@ -689,11 +703,12 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
               title: OrnateTitle(widget.scene.name),
               flexibleSpace: const BandBackground(), // haut de l'image des bandes
               actions: [
-                IconButton(
-                  tooltip: _editMode ? 'Mode lecture' : 'Éditer',
-                  icon: Icon(_editMode ? Icons.remove_red_eye_rounded : Icons.edit),
-                  onPressed: _scene == null ? null : _toggleMode,
-                ),
+                if (!_isLocked)
+                  IconButton(
+                    tooltip: _editMode ? 'Mode lecture (Ctrl+E)' : 'Éditer (Ctrl+E)',
+                    icon: Icon(_editMode ? Icons.remove_red_eye_rounded : Icons.edit),
+                    onPressed: _scene == null ? null : _toggleMode,
+                  ),
               ],
               // Mêmes couleurs que les onglets des rubriques
               bottom: const TabBar(
@@ -706,13 +721,16 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
                 tabs: [Tab(text: 'Scène'), Tab(text: 'Frise')],
               ),
             ),
-            body: TabBarView(
-              // Pas de glissement : il gênerait la sélection du texte
-              physics: const NeverScrollableScrollPhysics(),
-              children: [
-                _buildSceneTab(),
-                _buildTimelineTab(),
-              ],
+            body: AppShortcuts(
+              onToggleEdit: _scene == null || _isLocked ? null : _toggleMode, // Ctrl+E
+              child: TabBarView(
+                // Pas de glissement : il gênerait la sélection du texte
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  _buildSceneTab(),
+                  _buildTimelineTab(),
+                ],
+              ),
             ),
           ),
         ),
@@ -745,7 +763,9 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
               timelines: _placement.timelines,
               onSave: _save,
               onOpen: _openOtherScene,
-              onChangeTimelines: () => _change(() => showSceneTimelines(context, scene)),
+              onChangeTimelines: _isLocked
+                  ? null
+                  : () => _change(() => showSceneTimelines(context, scene)),
             ),
     );
   }
@@ -1025,11 +1045,12 @@ class _SceneScreenState extends State<SceneScreen> with RouteAware {
       children: [
         objectIconOf(note),
         Text(note.name),
-        TextButton.icon(
-          onPressed: () => _editNote(note),
-          icon: const Icon(Icons.edit),
-          label: const Text('Modifier la note'),
-        ),
+        if (!isTutorialId(note.id)) // (une note du tutoriel ne se modifie pas)
+          TextButton.icon(
+            onPressed: () => _editNote(note),
+            icon: const Icon(Icons.edit),
+            label: const Text('Modifier la note'),
+          ),
         TextButton.icon(
           onPressed: _unlinkNote,
           icon: const Icon(Icons.link_off),

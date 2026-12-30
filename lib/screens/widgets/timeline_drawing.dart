@@ -84,6 +84,12 @@ const double _highlightWidth = 4;
 const double _lineWidth = 2.5;
 
 
+/// Sur fond blanc (export), une frise blanche (la couleur d'une frise neuve) ou
+/// presque ne se verrait pas : elle devient gris foncé.
+int timelineColorOnWhite(int color) =>
+    IconTextures.of(color) == null && Color(color).computeLuminance() > 0.8 ? 0xFF616161 : color;
+
+
 //////////////////////////////////////////////////////
 //                  DESSIN D'UNE FRISE              //
 //////////////////////////////////////////////////////
@@ -111,6 +117,11 @@ class TimelineDrawing extends StatefulWidget {
   /// null : aucune.
   final String? currentId;
 
+  /// Pour l'export en image (voir print_export.dart) : toute la frise d'un
+  /// coup, à sa vraie taille, sans défilement ni boutons, et les scènes assez
+  /// écartées pour qu'aucune ne soit réunie en « +3 ».
+  final bool isWhole;
+
   const TimelineDrawing({
     super.key,
     required this.order,
@@ -118,7 +129,16 @@ class TimelineDrawing extends StatefulWidget {
     required this.isRegular,
     required this.onOpen,
     this.currentId,
-  });
+  }) : isWhole = false;
+
+  const TimelineDrawing.whole({
+    super.key,
+    required this.order,
+    required this.calendarMath,
+    required this.isRegular,
+    required this.onOpen,
+  })  : currentId = null,
+        isWhole = true;
 
   @override
   State<TimelineDrawing> createState() => _TimelineDrawingState();
@@ -248,8 +268,11 @@ class _TimelineDrawingState extends State<TimelineDrawing> {
 
   /// Le fond de la date : la couleur de la frise ; celui du nom : la couleur
   /// de la scène, sinon celle de la frise.
-  int _dateColor(TimelineScene s) => s.colors.first;
-  int _nameColor(TimelineScene s) => s.scene.color ?? s.colors.first;
+  int _dateColor(TimelineScene s) => _shownColor(s.colors.first);
+  int _nameColor(TimelineScene s) => _shownColor(s.scene.color ?? s.colors.first);
+
+  /// Export : une couleur qui se voit sur le fond blanc.
+  int _shownColor(int color) => widget.isWhole ? timelineColorOnWhite(color) : color;
 
   TextStyle _dateStyle(BuildContext context, TimelineScene s) => DefaultTextStyle.of(context)
       .style
@@ -305,23 +328,39 @@ class _TimelineDrawingState extends State<TimelineDrawing> {
   //                     LE DESSIN                    //
   //////////////////////////////////////////////////////
 
+  /// La place de chaque scène, avec le zoom [zoom].
+  TimelineLayout _layoutAt(BuildContext context, double zoom) => TimelineLayout.of(
+        widget.order,
+        stackWidthOf: (scenes) => math.min(_maxTextWidth, [
+          for (int i = 0; i < scenes.length; i++)
+            _textWidthOf(context, scenes[i], _dateOf(scenes, i)),
+        ].reduce(math.max)),
+        periodWidthOf: (scene) =>
+            math.min(_maxPeriodTextWidth, _textWidthOf(context, scene, _datesOf(scene))),
+        isRegular: widget.isRegular,
+        zoom: zoom,
+      );
+
+  /// Export : le plus petit zoom où aucune scène n'est réunie avec une autre
+  /// (ou le plus grand zoom, si ça ne suffit pas).
+  TimelineLayout _layoutWithoutGroups(BuildContext context) {
+    double zoom = 1;
+    TimelineLayout layout = _layoutAt(context, zoom);
+    while (zoom < _maxZoom && layout.stops.any((placed) => placed.isGroup)) {
+      zoom = math.min(zoom * _zoomStep, _maxZoom);
+      layout = _layoutAt(context, zoom);
+    }
+    return layout;
+  }
+
   @override
   Widget build(BuildContext context) {
     // La place des textes est mesurée ici : leur taille ne suit pas celle
     // choisie dans Windows, sinon ils se chevaucheraient
     return MediaQuery.withNoTextScaling(
       child: LayoutBuilder(builder: (context, constraints) {
-        final TimelineLayout layout = TimelineLayout.of(
-          widget.order,
-          stackWidthOf: (scenes) => math.min(_maxTextWidth, [
-            for (int i = 0; i < scenes.length; i++)
-              _textWidthOf(context, scenes[i], _dateOf(scenes, i)),
-          ].reduce(math.max)),
-          periodWidthOf: (scene) =>
-              math.min(_maxPeriodTextWidth, _textWidthOf(context, scene, _datesOf(scene))),
-          isRegular: widget.isRegular,
-          zoom: _zoom,
-        );
+        final TimelineLayout layout =
+            widget.isWhole ? _layoutWithoutGroups(context) : _layoutAt(context, _zoom);
 
         // ── Taille du dessin (au moins tout l'écran) ──
         double sideHeight(int rows) => rows == 0
@@ -333,6 +372,13 @@ class _TimelineDrawingState extends State<TimelineDrawing> {
         final double headLength = math.max(70, arrowHeight * 0.45);
         final double above = sideHeight(layout.topRows);
         final double natural = above + arrowHeight + sideHeight(layout.bottomRows);
+        // Export : le dessin entier, et rien d'autre
+        if (widget.isWhole) {
+          final Size size = Size(layout.width + headLength, natural);
+          final Rect arrow = Rect.fromLTWH(0, above, layout.width, arrowHeight);
+          return _buildDrawing(context, layout, _Places(arrow), null, size);
+        }
+
         // Réduit s'il est trop haut : l'écran en montre alors d'autant plus
         final Size screen = constraints.biggest;
         final double scale = _scaleFor(natural, screen.height);
@@ -374,51 +420,11 @@ class _TimelineDrawingState extends State<TimelineDrawing> {
         _layout = layout;
         _arrowMiddle = arrow.center.dy;
 
-        final CalendarMath? calendarMath = widget.isRegular ? null : widget.calendarMath;
         final Widget drawing = InteractiveViewer(
           transformationController: _view,
           constrained: false, // le dessin peut dépasser de l'écran
           scaleEnabled: false, // la molette est à nous : voir _onWheel
-          child: SizedBox(
-            width: width,
-            height: height,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  // (À part : pas redessiné quand on fait glisser)
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _TimelinePainter(
-                        layout: layout,
-                        places: places,
-                        highlight: highlight,
-                        ticks: calendarMath == null
-                            ? const []
-                            : TimelineTicks(widget.order, layout, calendarMath).compute(),
-                        tickStyle: DefaultTextStyle.of(context)
-                            .style
-                            .copyWith(fontSize: 10, height: 1.2, color: Colors.white70),
-                      ),
-                    ),
-                  ),
-                ),
-                for (final PlacedPeriod period in layout.periods)
-                  ..._buildPeriod(context, period, places.ringOfPeriod(period)),
-                for (final PlacedStop placed in layout.stops)
-                  if (placed.isGroup)
-                    _buildGroup(placed.scenes, places.ringOf(placed, 0))
-                  else
-                    for (int i = 0; i < placed.scenes.length; i++)
-                      ..._buildScene(
-                        context,
-                        placed.scenes[i],
-                        _dateOf(placed.scenes, i),
-                        places.ringOf(placed, i),
-                        placed.textWidth,
-                      ),
-              ],
-            ),
-          ),
+          child: _buildDrawing(context, layout, places, highlight, Size(width, height)),
         );
 
         return Stack(
@@ -441,6 +447,52 @@ class _TimelineDrawingState extends State<TimelineDrawing> {
           ],
         );
       }),
+    );
+  }
+
+  /// Le dessin lui-même, de taille [size] : la flèche, puis les scènes.
+  Widget _buildDrawing(BuildContext context, TimelineLayout layout, _Places places,
+      _Highlight? highlight, Size size) {
+    final CalendarMath? calendarMath = widget.isRegular ? null : widget.calendarMath;
+    return SizedBox.fromSize(
+      size: size,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            // (À part : pas redessiné quand on fait glisser)
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _TimelinePainter(
+                  layout: layout,
+                  places: places,
+                  highlight: highlight,
+                  shownColor: _shownColor,
+                  ticks:calendarMath == null
+                      ? const []
+                      : TimelineTicks(widget.order, layout, calendarMath).compute(),
+                  tickStyle: DefaultTextStyle.of(context)
+                      .style
+                      .copyWith(fontSize: 10, height: 1.2, color: Colors.white70),
+                ),
+              ),
+            ),
+          ),
+          for (final PlacedPeriod period in layout.periods)
+            ..._buildPeriod(context, period, places.ringOfPeriod(period)),
+          for (final PlacedStop placed in layout.stops)
+            if (placed.isGroup)
+              _buildGroup(placed.scenes, places.ringOf(placed, 0))
+            else
+              for (int i = 0; i < placed.scenes.length; i++)
+                ..._buildScene(
+                  context,
+                  placed.scenes[i],
+                  _dateOf(placed.scenes, i),
+                  places.ringOf(placed, i),
+                  placed.textWidth,
+                ),
+        ],
+      ),
     );
   }
 
@@ -788,6 +840,9 @@ class _TimelinePainter extends CustomPainter {
   final _Places places;
   final _Highlight? highlight;
 
+  /// La couleur à peindre pour celle d'une frise (voir _shownColor).
+  final int Function(int color) shownColor;
+
   /// Les graduations, des plus importantes aux plus petites, et leur texte.
   final List<TickLevel> ticks;
   final TextStyle tickStyle;
@@ -796,6 +851,7 @@ class _TimelinePainter extends CustomPainter {
     required this.layout,
     required this.places,
     required this.highlight,
+    required this.shownColor,
     required this.ticks,
     required this.tickStyle,
   });
@@ -809,7 +865,7 @@ class _TimelinePainter extends CustomPainter {
     final Map<int, Paint> brushes = {};
     Paint brushOf(int color) => brushes.putIfAbsent(color, () {
           final IconTexture? texture = IconTextures.of(color);
-          final Paint brush = Paint()..color = Color(texture?.plain ?? color);
+          final Paint brush = Paint()..color = Color(texture?.plain ?? shownColor(color));
           if (texture != null) {
             brush.shader = IconTextures.shaderFor(texture, Offset.zero & size);
           }

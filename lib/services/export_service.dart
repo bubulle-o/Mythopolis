@@ -219,8 +219,8 @@ class ExportService {
       'notes': ObjectKind.note,
       'sheets': ObjectKind.sheet,
       'rubrics': ObjectKind.rubric,
+      'maps': ObjectKind.map,
       'pins': ObjectKind.pin,
-      // (Pas les cartes : elles n'ont plus de designs)
     };
     for (final MapEntry<String, ObjectKind> entry in kindOfTable.entries) {
       // Les designs différents utilisés dans cette table
@@ -322,7 +322,7 @@ class ExportService {
   /// Lignes de [table] dont [column] vaut l'un des [ids], en COPIES
   /// modifiables. Par paquets de 500 (SQLite limite le nombre de « ? »).
   static Future<List<Map<String, Object?>>> whereIn(
-    Database db,
+    DatabaseExecutor db,
     String table,
     String column,
     List<Object> ids,

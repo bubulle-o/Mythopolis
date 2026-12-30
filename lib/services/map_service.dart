@@ -6,6 +6,7 @@ import 'package:mythopolis/models/icon_style.dart';
 import 'package:mythopolis/models/map_model.dart';
 import 'package:mythopolis/models/map_pin.dart';
 import 'package:mythopolis/services/database_helper.dart';
+import 'package:mythopolis/services/favorite_service.dart';
 import 'package:mythopolis/services/file_store.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/link_cleaner.dart';
@@ -15,6 +16,7 @@ import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/image_processing.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
@@ -215,17 +217,17 @@ class MapService {
   /// Cartes d'un dossier, triées par nom.
   Future<List<MapModel>> getMapsFromFolder(String parentFolder) async {
     final db = await DatabaseHelper().database;
-    final rows = await db.rawQuery(
-      'SELECT * FROM maps WHERE parentFolder = ? ORDER BY name ASC', [parentFolder],
-    );
+    final folder = FavoriteService.inFolder(parentFolder);
+    final rows = await db.query('maps',
+        where: folder.where, whereArgs: folder.args, orderBy: 'name ASC');
     return rows.map((row) => MapModel.fromMap(row)).toList();
   }
 
   /// Toutes les cartes (recherche globale, sélecteur de liens).
   Future<List<MapModel>> getAllMaps() async {
     final db = await DatabaseHelper().database;
-    final rows = await db.rawQuery('SELECT * FROM maps ORDER BY name ASC');
-    return rows.map((row) => MapModel.fromMap(row)).toList();
+    final rows = await db.query('maps');
+    return sortRows(rows).map((row) => MapModel.fromMap(row)).toList();
   }
 
 

@@ -18,8 +18,10 @@ import 'package:mythopolis/utils/icon_catalog.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/icon_textures.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
+import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/image_processing.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -27,8 +29,8 @@ import 'package:mythopolis/utils/shape_catalog.dart';
 //////////////////////////////////////////////////////
 //
 // Une fenêtre de gestion par sorte d'image : designs des dossiers, des
-// notes, des fiches, des rubriques, des pins, jauges, formes des zones
-// photo. (Les cartes n'ont plus de designs : une boussole, une couleur.)
+// notes, des fiches, des rubriques, des cartes, des pins, jauges, formes
+// des zones photo.
 // - Depuis les PARAMÈTRES : 1re case « + » (création), puis les images
 //   ajoutées par l'utilisateur ; un clic sur l'une propose de la
 //   RENOMMER ou de la SUPPRIMER (seulement ici).
@@ -44,6 +46,7 @@ enum ManagedGraphism {
   note('Notes'),
   sheet('Fiches'),
   rubric('Rubriques'),
+  map('Cartes'),
   pin('Épingles'),
   rating('Jauges'),
   photoZone('Zones photo');
@@ -93,6 +96,7 @@ class _ManagerDialogState extends State<_ManagerDialog> {
         ManagedGraphism.note => ObjectKind.note,
         ManagedGraphism.sheet => ObjectKind.sheet,
         ManagedGraphism.rubric => ObjectKind.rubric,
+        ManagedGraphism.map => ObjectKind.map,
         ManagedGraphism.pin => ObjectKind.pin,
         _ => null,
       };
@@ -211,6 +215,7 @@ class _ManagerDialogState extends State<_ManagerDialog> {
   Future<void> _askRename(_ManagedItem item) async {
     final bool? renamed = await showDialog<bool>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (_) => _RenameDialog(item: item),
     );
     if (renamed != true || !mounted) return;
@@ -258,7 +263,7 @@ class _ManagerDialogState extends State<_ManagerDialog> {
       // affiche pourquoi
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Suppression incomplète : $e')),
+          SnackBar(content: Text('Suppression incomplète. ${errorMessage(e)}')),
         );
       }
     } finally {
@@ -342,7 +347,7 @@ class _RenameDialogState extends State<_RenameDialog> {
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       // Nom refusé (déjà pris, caractère interdit…) : on dit pourquoi
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => _error = errorMessage(e));
     }
   }
 
@@ -423,14 +428,15 @@ class _Tile extends StatelessWidget {
 //              OUTILS COMMUNS                      //
 //////////////////////////////////////////////////////
 
-/// Fait choisir une image sur l'ordinateur et la convertit en PNG.
+/// Fait choisir une image sur l'ordinateur et la convertit en PNG, réduit si
+/// l'image est très grande (voir kUserGraphismMaxSide).
 /// Retourne null si annulé ou illisible (message affiché).
 Future<({Uint8List png, String path})?> _pickImageAsPng(BuildContext context) async {
   final XFile? file = await ImagePicker().pickImage(source: ImageSource.gallery);
   if (file == null) return null;
   final Uint8List bytes = await File(file.path).readAsBytes();
   // Conversion (et décodage) dans un isolate : l'écran ne se fige pas
-  final Uint8List? png = await Isolate.run(() => toPng(bytes));
+  final Uint8List? png = await Isolate.run(() => toPng(bytes, kUserGraphismMaxSide));
   if (png == null) {
     if (context.mounted) _showError(context, "Impossible de lire l'image choisie.");
     return null;
@@ -496,6 +502,9 @@ enum _IconMode {
   /// par-dessus.
   /// Note : des photos découpées dans la forme de note/crop_shape.png,
   /// posées sur note_default_1 à 3.
+  /// Carte : un globe, découpé en rond dans la forme de map_fond.png, posé
+  /// sur map_default (le pied) et sur map_fond (le fond, qu'on peut rendre
+  /// transparent dans les couleurs).
   photoInShape,
   /// Rubrique : nouveau sceau, sur le rouleau et le ruban
   /// (`rubric_sceau_<nom>.png`).
@@ -510,7 +519,7 @@ bool _cropsInShape(_IconMode mode) =>
     mode == _IconMode.photoInShape || mode == _IconMode.roundOnSeal;
 
 /// Ouvre la création d'un design d'icône pour [kind] (dossier, note,
-/// fiche, rubrique, pin) : choix de la façon de faire (si plusieurs), puis la fenêtre des
+/// fiche, rubrique, carte, pin) : choix de la façon de faire (si plusieurs), puis la fenêtre des
 /// couches. Retourne le nom du design créé, ou null si annulé.
 Future<String?> showIconCreator(BuildContext context, ObjectKind kind) async {
   // Pins : pas d'icône de base, toujours une icône complète
@@ -536,12 +545,17 @@ Future<String?> showIconCreator(BuildContext context, ObjectKind kind) async {
       (value: _IconMode.seal, icon: Icons.verified, label: 'Nouveau sceau (rouleau et ruban gardés)'),
       (value: _IconMode.roundOnSeal, icon: Icons.circle_outlined, label: 'Motif rond sur le sceau par défaut'),
     ]);
+  } else if (kind == ObjectKind.map) {
+    mode = await _choose<_IconMode>(context, 'Nouveau design de carte', const [
+      (value: _IconMode.full, icon: Icons.layers, label: 'Nouvelle icône complète'),
+      (value: _IconMode.photoInShape, icon: Icons.public, label: 'Globe sur le pied (image en rond)'),
+    ]);
   }
   if (mode == null || !context.mounted) return null;
   final _IconMode chosen = mode;
 
-  // Dossier / fiche, image dans la forme ; rubrique, motif rond : la photo
-  // est d'abord recadrée
+  // Dossier / note / fiche, image dans la forme ; carte, globe ; rubrique,
+  // motif rond : la photo est d'abord recadrée
   List<_EditLayer> firstLayers = const [];
   if (_cropsInShape(chosen)) {
     final _EditLayer? photo = await _photoInShape(context, kind);
@@ -551,6 +565,7 @@ Future<String?> showIconCreator(BuildContext context, ObjectKind kind) async {
 
   return showDialog<String>(
     context: context,
+    barrierDismissible: false, // un clic à côté ne perd pas le travail
     builder: (_) => _IconCreatorDialog(kind: kind, mode: chosen, initialLayers: firstLayers),
   );
 }
@@ -571,6 +586,7 @@ class _EditLayer {
 /// - dossier : folder_background.png ;
 /// - fiche : sheet_default_1.png (la carte pleine) ;
 /// - note : note/crop_shape.png (la couverture du livre) ;
+/// - carte : map/map_fond.png (le rond du globe) ;
 /// - rubrique : le disque dans le rond gris de rubric_sceau_default.png
 ///   (trouvé dans l'image, voir sealDiscBox).
 Future<_EditLayer?> _photoInShape(BuildContext context, ObjectKind kind) async {
@@ -581,6 +597,7 @@ Future<_EditLayer?> _photoInShape(BuildContext context, ObjectKind kind) async {
     ObjectKind.sheet => '${IconCatalog.folder}/sheet/sheet_default_1.png',
     ObjectKind.note => '${IconCatalog.folder}/note/crop_shape.png',
     ObjectKind.rubric => IconCatalog.rubricDefaultSeal,
+    ObjectKind.map => IconCatalog.mapGlobeShape,
     _ => '${IconCatalog.folder}/folder/folder_background.png',
   };
   final Uint8List shapePng = (await rootBundle.load(shapeAsset)).buffer.asUint8List();
@@ -665,6 +682,7 @@ class _IconCreatorDialogState extends State<_IconCreatorDialog> {
   /// - dossier, image dans la forme : folder_default ;
   /// - fiche, image dans la forme : sheet_default_1 ;
   /// - note, image dans la forme : note_default_1 à 3 ;
+  /// - carte, globe : map_default (le pied) et map_fond (le fond) ;
   /// - rubrique, sceau : rouleau + ruban ;
   /// - rubrique, motif rond : rouleau + ruban + sceau par défaut.
   List<IconLayer> get _baseLayers {
@@ -674,6 +692,12 @@ class _IconCreatorDialogState extends State<_IconCreatorDialog> {
         _sheetDefaults.take(1).toList(),
       _IconMode.photoInShape when widget.kind == ObjectKind.note =>
         IconCatalog.layers(ObjectKind.note, 'default').take(3).toList(),
+      // (La 1re couche seulement : le pied, sans l'éventuel globe par défaut)
+      _IconMode.photoInShape when widget.kind == ObjectKind.map =>
+        [
+          ...IconCatalog.layers(ObjectKind.map, 'default').take(1),
+          asset(IconCatalog.mapGlobeShape), // le fond, sous tous les globes
+        ],
       _IconMode.photoInShape => IconCatalog.layers(ObjectKind.folder, 'default'),
       _IconMode.seal => [asset(IconCatalog.rubricScroll), asset(IconCatalog.rubricRibbon)],
       _IconMode.roundOnSeal => [
@@ -758,6 +782,9 @@ class _IconCreatorDialogState extends State<_IconCreatorDialog> {
           // Fiche : sheet_<nom>_#2.png… ; la dernière en « _end » (cadre
           // sheet_default_2 par-dessus)
           await UserGraphism.saveLayeredDesign(widget.kind, name, layers, sheetInFrame: true);
+        case _IconMode.photoInShape when widget.kind == ObjectKind.map:
+          // Carte : map_<nom>_#2.png… (map_default, le pied, dessous)
+          await UserGraphism.saveLayeredDesign(widget.kind, name, layers, globeOnStand: true);
         case _IconMode.photoInShape:
           // Posées sur folder_default : folder_<nom>_d#2.png…
           await UserGraphism.saveLayeredDesign(widget.kind, name, layers, onDefault: true);
@@ -773,7 +800,7 @@ class _IconCreatorDialogState extends State<_IconCreatorDialog> {
     } catch (e) {
       setState(() {
         _saving = false;
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = errorMessage(e);
       });
     }
   }
@@ -926,8 +953,13 @@ class _IconCreatorDialogState extends State<_IconCreatorDialog> {
         ? Image.file(File(layer.path)).image
         : AssetImage(layer.path);
     // Couleurs par défaut du thème actif (blanc, marbre sombre, puis
-    // dégradé), comme une nouvelle icône
-    final List<int> defaults = defaultIconColors(colorable);
+    // dégradé), comme une nouvelle icône. Carte : ses propres couleurs
+    // (un globe a toujours le pied et le fond rond, une icône complète ni
+    // l'un ni l'autre)
+    final bool globe = widget.mode == _IconMode.photoInShape;
+    final List<int> defaults = widget.kind == ObjectKind.map
+        ? defaultMapColors(colorable, hasStand: globe, hasBack: globe)
+        : defaultIconColors(colorable);
     int next = 0; // prochaine couleur à utiliser
 
     int? tint(bool isColorable) => isColorable ? defaults[next++] : null;
@@ -1003,7 +1035,11 @@ class _IconCreatorDialogState extends State<_IconCreatorDialog> {
 /// (obligatoires), BORD (facultatif). Retourne l'ID de la jauge créée, ou
 /// null si annulé.
 Future<String?> showRatingCreator(BuildContext context) =>
-    showDialog<String>(context: context, builder: (_) => const _RatingCreatorDialog());
+    showDialog<String>(
+      context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas le travail
+      builder: (_) => const _RatingCreatorDialog(),
+    );
 
 class _RatingCreatorDialog extends StatefulWidget {
   const _RatingCreatorDialog();
@@ -1048,7 +1084,7 @@ class _RatingCreatorDialogState extends State<_RatingCreatorDialog> {
     } catch (e) {
       setState(() {
         _saving = false;
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = errorMessage(e);
       });
     }
   }
@@ -1184,7 +1220,11 @@ class _ShapePreview extends StatelessWidget {
 /// annulé. L'aperçu montre la forme comme elle sera : grise, avec
 /// l'icône photo (elle est enregistrée en gris, voir saveShape).
 Future<String?> showShapeCreator(BuildContext context) =>
-    showDialog<String>(context: context, builder: (_) => const _ShapeCreatorDialog());
+    showDialog<String>(
+      context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas le travail
+      builder: (_) => const _ShapeCreatorDialog(),
+    );
 
 class _ShapeCreatorDialog extends StatefulWidget {
   const _ShapeCreatorDialog();

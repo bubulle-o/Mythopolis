@@ -9,6 +9,8 @@ import 'package:mythopolis/providers/sheet_provider.dart';
 import 'package:mythopolis/services/page_service.dart';
 import 'package:mythopolis/services/sheet_template_service.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:provider/provider.dart';
 
 
@@ -28,6 +30,7 @@ class CreateSheetDialog extends StatefulWidget {
   static Future<String?> show(BuildContext context, String parentFolder) {
     return showDialog<String>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) => CreateSheetDialog(parentFolder: parentFolder),
     );
   }
@@ -59,11 +62,13 @@ class _CreateSheetDialogState extends State<CreateSheetDialog> {
     super.dispose();
   }
 
-  /// Toutes les templates, chacune avec sa 1re page.
+  /// Toutes les templates, chacune avec sa 1re page. (Sans celle du tutoriel
+  /// s'il est masqué : voir isOffered.)
   Future<List<_TemplateChoice>> _loadTemplates() async {
     final List<SheetTemplate> templates = await SheetTemplateService().getAllTemplates();
     final List<_TemplateChoice> choices = [];
     for (final SheetTemplate template in templates) {
+      if (!isOffered(template.id)) continue;
       final pages = await PageService().getPagesFromTemplate(template.id);
       choices.add((template: template, firstPage: pages.firstOrNull));
     }
@@ -89,7 +94,7 @@ class _CreateSheetDialogState extends State<CreateSheetDialog> {
     } catch (e) {
       // Affiché dans la fenêtre (ex. template sans page)
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = errorMessage(e);
         _isCreating = false;
       });
     }

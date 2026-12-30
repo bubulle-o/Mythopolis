@@ -9,10 +9,19 @@ import 'package:sqflite/sqflite.dart';
 //          COPIES DE SECOURS DE LA BASE            //
 //////////////////////////////////////////////////////
 
-/// Une base que l'on peut restaurer : son fichier et sa date.
-/// [beforeRestore] : true pour une base mise de côté par une restauration
-/// (elle permet de l'annuler), false pour une copie de secours.
-typedef SavedDatabase = ({File file, DateTime date, bool beforeRestore});
+/// Une base gardée sur le disque : son fichier, sa date et sa sorte.
+typedef SavedDatabase = ({File file, DateTime date, SavedKind kind});
+
+/// Les sortes de bases gardées.
+enum SavedKind {
+  /// Copie de secours, faite au lancement.
+  backup,
+  /// Mise de côté par une restauration (elle permet de l'annuler).
+  beforeRestore,
+  /// Mise de côté parce qu'elle ne s'ouvrait plus : on peut la supprimer,
+  /// pas la restaurer.
+  damaged,
+}
 
 /// Copies de secours de la base de données (database.db), pour ne pas
 /// tout perdre si elle s'abîme (coupure de courant pendant une écriture,
@@ -26,22 +35,28 @@ typedef SavedDatabase = ({File file, DateTime date, bool beforeRestore});
 /// - Si la base ne s'ouvre pas, l'appli affiche DatabaseRecoveryScreen :
 ///   repartir de la dernière copie, d'une base vide, ou quitter.
 /// - Paramètres → « Restaurer une copie » : revenir à une copie au choix
-///   (voir [listRestorable] et [restore]).
-/// - La base remplacée n'est jamais supprimée : elle est MISE DE CÔTÉ, sous
-///   le nom `database_abimee_<date>.db` (écran de secours) ou
+///   (voir [listSaved] et [restore]).
+/// - La base remplacée n'est jamais supprimée toute seule : elle est MISE DE
+///   CÔTÉ, sous le nom `database_abimee_<date>.db` (écran de secours) ou
 ///   `database_avant_restauration_<date>.db` (Paramètres). Tant qu'une base
 ///   est de côté, l'appli n'efface plus aucune image : elle pourrait encore
 ///   en avoir besoin (voir [hasSetAsideDatabase]).
+/// - L'utilisateur peut supprimer chaque copie et chaque base mise de côté,
+///   dans la même liste (voir [delete]).
+///
+/// - Une image supprimée reste sur le disque tant qu'une copie de secours en
+///   a besoin (voir [isImageInCopies]).
 ///
 /// LIMITE : la copie contient seulement la base (le texte, l'organisation),
-/// pas les images, et elle est sur le même ordinateur (le futur cloud
+/// pas les images elles-mêmes, et elle est sur le même ordinateur (le futur cloud
 /// protégera d'un disque perdu).
 class DatabaseBackup {
   DatabaseBackup._();
 
-  /// Nombre de jours d'utilisation gardés, une copie chacun (la base est
-  /// légère : quelques centaines de Ko).
-  static const int _maxDays = 10;
+  /// Nombre de jours d'utilisation gardés, une copie chacun. Peu, pour que
+  /// l'appli reste légère : une image supprimée reste sur le disque tant
+  /// qu'une de ces copies en a besoin.
+  static const int _maxDays = 4;
 
   /// Sous-dossier des copies.
   static const String _folderName = 'backups';
@@ -119,6 +134,63 @@ class DatabaseBackup {
       }
     } catch (_) {
       // Copie facultative : on réessaiera au prochain lancement
+    } finally {
+      _imagesInCopies = null; // les copies ont changé : à relire
+    }
+  }
+
+
+  //////////////////////////////////////////////////////
+  //          IMAGES DONT UNE COPIE A BESOIN          //
+  //////////////////////////////////////////////////////
+
+  /// Le nom d'une image de l'appli, où qu'il soit écrit dans un texte :
+  /// l'empreinte de 40 caractères, ou l'ancien nom d'une bannière.
+  static final RegExp _imageName = RegExp(r'(?:[0-9a-f]{40}|note_\d+)\.\w+');
+
+  /// Résultat de [_readImagesInCopies], gardé en mémoire : les copies ne
+  /// changent qu'au lancement (voir [makeBackup]) ou quand on en supprime une
+  /// (voir [delete]), inutile de les relire à chaque image.
+  static Future<Set<String>?>? _imagesInCopies;
+
+  /// Une copie de secours a-t-elle besoin de l'image [path] ? Si oui, on ne
+  /// l'efface pas : restaurer cette copie la fait revenir. Elle partira au
+  /// ménage du démarrage, une fois les vieilles copies disparues.
+  /// Dans le doute (une copie illisible), la réponse est oui.
+  static Future<bool> isImageInCopies(String path) async {
+    final Set<String>? names = await (_imagesInCopies ??= _readImagesInCopies());
+    return names == null || names.contains(p.basename(path).toLowerCase());
+  }
+
+  /// Les noms de toutes les images citées dans les copies ; null si une
+  /// copie n'a pas pu être lue.
+  ///
+  /// On cherche ces noms dans TOUS les textes de TOUTES les tables : une
+  /// vieille copie n'a pas forcément les mêmes tables que la base actuelle.
+  static Future<Set<String>?> _readImagesInCopies() async {
+    try {
+      final Set<String> names = {};
+      for (final File backup in await _backups()) {
+        // Lecture seule : la copie n'est jamais modifiée
+        final Database db = await openReadOnlyDatabase(backup.path, singleInstance: false);
+        try {
+          final tables = await db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'");
+          for (final table in tables) {
+            for (final row in await db.rawQuery('SELECT * FROM "${table['name']}"')) {
+              for (final String text in row.values.whereType<String>()) {
+                for (final RegExpMatch match in _imageName.allMatches(text)) {
+                  names.add(match[0]!.toLowerCase());
+                }
+              }
+            }
+          }
+        } finally {
+          await db.close();
+        }
+      }
+      return names;
+    } catch (_) {
+      return null; // dans le doute, aucune image ne sera effacée
     }
   }
 
@@ -161,23 +233,43 @@ class DatabaseBackup {
     return await check() == null;
   }
 
-  /// Ce que propose Paramètres → « Restaurer une copie », du plus récent au
-  /// plus ancien : les copies de secours, et les bases mises de côté par une
-  /// restauration précédente (pour pouvoir l'annuler).
-  static Future<List<SavedDatabase>> listRestorable() async {
+  /// Ce que montre Paramètres → « Restaurer une copie », du plus récent au
+  /// plus ancien : les copies de secours, les bases mises de côté par une
+  /// restauration précédente (pour pouvoir l'annuler), et les bases abîmées
+  /// (seulement pour pouvoir les supprimer).
+  static Future<List<SavedDatabase>> listSaved() async {
     final List<SavedDatabase> saved = [
       for (final File file in await _backups())
-        (file: file, date: _dateOf(file), beforeRestore: false),
+        (file: file, date: _dateOf(file), kind: SavedKind.backup),
       for (final File file in await _asideFiles())
-        if (p.basename(file.path).startsWith(_beforeRestore))
-          (file: file, date: _dateOf(file), beforeRestore: true),
+        (
+          file: file,
+          date: _dateOf(file),
+          kind: p.basename(file.path).startsWith(_beforeRestore)
+              ? SavedKind.beforeRestore
+              : SavedKind.damaged,
+        ),
     ];
     saved.sort((a, b) => b.date.compareTo(a.date));
     return saved;
   }
 
+  /// Supprime [saved] (et ses journaux SQLite), choisie dans [listSaved].
+  /// Les images qu'elle était la seule à garder peuvent ensuite partir :
+  /// voir StorageMaintenance.deleteUnusedImages.
+  static Future<void> delete(SavedDatabase saved) async {
+    try {
+      for (final String suffix in _sqliteSuffixes) {
+        final File file = File('${saved.file.path}$suffix');
+        if (await file.exists()) await file.delete();
+      }
+    } finally {
+      _imagesInCopies = null; // les copies ont changé : à relire
+    }
+  }
+
   /// Remplace la base actuelle (saine) par la copie [copy], choisie dans
-  /// [listRestorable]. La base actuelle est mise de côté AVANT. Retourne
+  /// [listSaved]. La base actuelle est mise de côté AVANT. Retourne
   /// false si la copie est inutilisable : la base actuelle est alors remise
   /// en place. Après un succès, l'appli doit être relancée (restartApp).
   static Future<bool> restore(File copy) async {

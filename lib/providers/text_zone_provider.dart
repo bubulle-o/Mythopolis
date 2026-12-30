@@ -37,6 +37,11 @@ class TextZoneProvider extends ChangeNotifier {
   Future<void> loadTextZonesFromPage(String pageId) async {
     _pageId = pageId;
     _textZones = await _service.getTextZonesFromPage(pageId);
+    // Un texte pas encore enregistré : on le garde, au lieu de l'ancien
+    for (final TextZone zone in _textZones) {
+      final _UnsavedText? unsaved = _unsaved[zone.id];
+      if (unsaved != null) zone.content = unsaved.content;
+    }
     notifyListeners();
   }
 
@@ -112,8 +117,46 @@ class TextZoneProvider extends ChangeNotifier {
       zone.content = content;
       if (placeholder != null) zone.placeholder = placeholder;
     }
-    await _service.saveContent(id, content, placeholder: placeholder);
+    // « Pas enregistré » tant que l'écriture n'a pas réussi
+    final _UnsavedText text = _UnsavedText(content, placeholder);
+    _unsaved[id] = text;
+    await _write(id, text);
   }
+
+
+  //////////////////////////////////////////////////////
+  //              TEXTES PAS ENREGISTRÉS              //
+  //////////////////////////////////////////////////////
+
+  /// Les textes tapés dont l'écriture en base n'a pas (encore) réussi :
+  /// ID de la zone → son texte. Vide presque tout le temps.
+  final Map<String, _UnsavedText> _unsaved = {};
+
+  /// Écrit [text] en base. Une erreur est renvoyée à l'appelant, et le texte
+  /// reste dans [_unsaved].
+  Future<void> _write(String id, _UnsavedText text) async {
+    await _service.saveContent(id, text.content, placeholder: text.placeholder);
+    // (Une autre lettre a pu être tapée entre-temps : son texte à elle
+    // attend encore d'être écrit)
+    if (identical(_unsaved[id], text)) _unsaved.remove(id);
+  }
+
+  /// Écrit ce qui n'a pas encore pu l'être. Retourne true si tout est
+  /// enregistré (voir saveBeforeLeaving, dans SheetScreen).
+  Future<bool> saveUnsaved() async {
+    try {
+      // (.toList() : _unsaved change pendant la boucle)
+      for (final MapEntry(:key, :value) in _unsaved.entries.toList()) {
+        await _write(key, value);
+      }
+    } catch (_) {
+      return false;
+    }
+    return _unsaved.isEmpty;
+  }
+
+  /// « Quitter sans enregistrer » : on abandonne ces textes.
+  void forgetUnsaved() => _unsaved.clear();
 
   /// Duplique la zone (décalée, au premier plan) et retourne l'ID de la copie.
   Future<String> duplicateZone(String id) async {
@@ -132,6 +175,15 @@ class TextZoneProvider extends ChangeNotifier {
   /// Supprime une zone de texte.
   Future<void> deleteTextZone(String id) async {
     await _service.deleteTextZone(id);
+    _unsaved.remove(id);
     await _reload();
   }
+}
+
+/// Un texte tapé, à enregistrer (voir TextZoneProvider._unsaved).
+class _UnsavedText {
+  final String content;
+  final String? placeholder;
+
+  const _UnsavedText(this.content, this.placeholder);
 }

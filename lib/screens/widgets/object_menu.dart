@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/icon_style.dart';
-import 'package:mythopolis/screens/widgets/color_choice_dialog.dart' show TextureSwatch;
+import 'package:mythopolis/screens/widgets/color_choice_dialog.dart'
+    show TextureSwatch, TransparentDot, kNoColor;
+import 'package:mythopolis/screens/widgets/favorite_star.dart';
 import 'package:mythopolis/screens/widgets/graphism_manager.dart';
 import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/utils/icon_textures.dart';
@@ -26,6 +28,13 @@ typedef MenuImage = ({
   Future<void> Function() remove,
 });
 
+/// La ligne « Favoris » du menu : [isFavorite], l'étoile est pleine à
+/// l'ouverture ; [onChanged] ajoute l'objet aux favoris, ou l'en retire.
+typedef MenuFavorite = ({
+  bool isFavorite,
+  Future<void> Function(bool favorite) onChanged,
+});
+
 /// Menu du clic droit sur l'icône d'un objet :
 /// - tout l'écran s'assombrit, SAUF l'icône (redessinée par-dessus) ;
 /// - le menu s'ouvre à côté de l'icône : à droite s'il y a la place,
@@ -41,6 +50,8 @@ typedef MenuImage = ({
 ///   designs ;
 /// - « Image… » et « Enlever l'image » (si [image] est donnée : scènes) ;
 /// - « Icône… » (si [onPickIcon] est donné : scènes) ;
+/// - « Favoris » (si [favorite] est donné) : une étoile pleine ou vide ; un
+///   clic la change, le menu reste ouvert ;
 /// - les [actions] (Renommer, Déplacer…) : un clic ferme le menu puis
 ///   lance l'action ;
 /// - les [bottomActions] (Exporter), tout en bas, après un 2e trait doré.
@@ -48,6 +59,8 @@ typedef MenuImage = ({
 /// Un changement de couleur, de design ou d'image est enregistré tout de suite
 /// ([onStyleChanged]) ; le menu reste ouvert et l'icône éclairée change
 /// en direct. Le menu se ferme en cliquant à côté.
+/// Sans [onStyleChanged] (tutoriel), l'apparence ne se change pas : [kind],
+/// [style] et [image] ne servent qu'à dessiner l'icône éclairée.
 ///
 /// [noteIcon] : l'icône à éclairer quand on ne donne pas [kind] et
 /// [style] (une note ; un pin de carte, menu sans couleurs ni design).
@@ -61,6 +74,7 @@ Future<void> showObjectMenu(
   Future<void> Function(IconStyle style)? onStyleChanged,
   MenuImage? image,
   VoidCallback? onPickIcon,
+  MenuFavorite? favorite,
   Widget? noteIcon,
 }) {
   return showGeneralDialog(
@@ -78,6 +92,7 @@ Future<void> showObjectMenu(
       onStyleChanged: onStyleChanged,
       image: image,
       onPickIcon: onPickIcon,
+      favorite: favorite,
       noteIcon: noteIcon,
     ),
   );
@@ -93,6 +108,7 @@ class _ObjectMenu extends StatefulWidget {
   final Future<void> Function(IconStyle style)? onStyleChanged;
   final MenuImage? image;
   final VoidCallback? onPickIcon;
+  final MenuFavorite? favorite;
   final Widget? noteIcon;
 
   const _ObjectMenu({
@@ -104,6 +120,7 @@ class _ObjectMenu extends StatefulWidget {
     required this.onStyleChanged,
     required this.image,
     required this.onPickIcon,
+    required this.favorite,
     required this.noteIcon,
   });
 
@@ -117,6 +134,15 @@ class _ObjectMenuState extends State<_ObjectMenu> {
 
   /// Image actuelle d'une scène (change en direct aussi ; null = aucune).
   late String? _image = widget.image?.path;
+
+  /// L'étoile des favoris est-elle pleine ? (Change en direct aussi.)
+  late bool _isFavorite = widget.favorite?.isFavorite ?? false;
+
+  /// « Favoris » : remplit ou vide l'étoile, puis l'enregistre.
+  Future<void> _toggleFavorite(MenuFavorite favorite) async {
+    setState(() => _isFavorite = !_isFavorite);
+    await favorite.onChanged(_isFavorite);
+  }
 
   /// « Image… » : choisit une autre image.
   Future<void> _pickImage(MenuImage image) async {
@@ -145,7 +171,9 @@ class _ObjectMenuState extends State<_ObjectMenu> {
     // (Textures proposées pour tous : la couleur du canva d'une template
     // ne sert qu'à son icône)
     final int? color = await pickIconColor(context,
-        title: 'Couleur ${index + 1}', current: colors[index]);
+        title: 'Couleur ${index + 1}',
+        current: colors[index],
+        allowTransparent: IconCatalog.canBeTransparent(kind, style.design, index));
     if (color == null || !mounted) return; // annulé
     colors[index] = color;
     await _apply(IconStyle(style.design, colors));
@@ -191,7 +219,7 @@ class _ObjectMenuState extends State<_ObjectMenu> {
   /// coloriables), « Design… » (si le type a des designs), l'image et l'icône
   /// (scènes).
   List<Widget> _styleRows(ObjectKind? kind, IconStyle? style) {
-    if (kind == null || style == null) return const [];
+    if (kind == null || style == null || widget.onStyleChanged == null) return const [];
     return [
       if (IconCatalog.colorCount(kind, style.design) > 0) _buildColorDots(kind, style),
       if (IconCatalog.hasDesigns(kind)) _buildRow(Icons.style, 'Design…', _pickDesign),
@@ -223,7 +251,15 @@ class _ObjectMenuState extends State<_ObjectMenu> {
   /// - tout en bas, après un autre trait : les actions du bas (Exporter).
   Widget _buildFramedMenu(ObjectKind? kind, IconStyle? style) {
     final List<Widget> styleRows = _styleRows(kind, style);
-    final List<Widget> actionRows = _actionRows(widget.actions);
+    final List<Widget> actionRows = [
+      if (widget.favorite case final MenuFavorite favorite)
+        MenuRow(
+          image: FavoriteStar(filled: _isFavorite, size: MenuRow.iconSize),
+          label: 'Favoris',
+          onTap: () => _toggleFavorite(favorite),
+        ),
+      ..._actionRows(widget.actions),
+    ];
     final List<Widget> bottomRows = _actionRows(widget.bottomActions);
     return SizedBox(
       width: _menuWidth,
@@ -236,7 +272,8 @@ class _ObjectMenuState extends State<_ObjectMenu> {
             ...styleRows,
             if (styleRows.isNotEmpty && actionRows.isNotEmpty) const MenuDivider(),
             ...actionRows,
-            if (bottomRows.isNotEmpty) const MenuDivider(),
+            if (bottomRows.isNotEmpty && (styleRows.isNotEmpty || actionRows.isNotEmpty))
+              const MenuDivider(),
             ...bottomRows,
           ],
         ),
@@ -272,8 +309,10 @@ class _ObjectMenuState extends State<_ObjectMenu> {
   }
 
   /// Un rond de couleur : rempli de la texture si la couche est texturée
-  /// (doré, marbre), sinon de sa couleur.
+  /// (doré, marbre), sinon de sa couleur ; gris barré si elle est
+  /// transparente.
   Widget _buildDot(int color, Color border) {
+    if (color == kNoColor.toARGB32()) return const TransparentDot(size: 30);
     final IconTexture? texture = IconTextures.of(color);
     if (texture != null) {
       return TextureSwatch(texture: texture, size: 30, borderColor: border);
@@ -342,7 +381,7 @@ class SideMenuLayout extends SingleChildLayoutDelegate {
 /// Fenêtre avec tous les designs d'un type d'objet, chacun dessiné avec
 /// les couleurs qu'il aurait (celles de [current] si le nombre de couches
 /// est le même, sinon dégradé de gris). Le design actuel est encadré.
-/// La 1re case est un « + » (dossiers, notes, fiches, rubriques) :
+/// La 1re case est un « + » (dossiers, notes, fiches, rubriques, cartes) :
 /// création d'un nouveau design, choisi s'il est créé.
 /// Retourne le design cliqué (null si fermée sans choix).
 Future<String?> showDesignPicker(BuildContext context, ObjectKind kind, IconStyle current) {
@@ -350,7 +389,8 @@ Future<String?> showDesignPicker(BuildContext context, ObjectKind kind, IconStyl
   final bool canCreate = kind == ObjectKind.folder ||
       kind == ObjectKind.note ||
       kind == ObjectKind.sheet ||
-      kind == ObjectKind.rubric;
+      kind == ObjectKind.rubric ||
+      kind == ObjectKind.map;
   return showDialog<String>(
     context: context,
     builder: (dialogContext) {

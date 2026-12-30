@@ -7,6 +7,8 @@ import 'package:mythopolis/screens/widgets/scene_timelines_dialog.dart';
 import 'package:mythopolis/screens/widgets/timeline_dialog.dart';
 import 'package:mythopolis/services/timeline_rules.dart';
 import 'package:mythopolis/services/timeline_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:provider/provider.dart';
 
 
@@ -76,13 +78,14 @@ class _CreateSceneDialogState extends State<CreateSceneDialog> {
     super.dispose();
   }
 
-  /// (Re)lit les frises et leurs groupes.
+  /// (Re)lit les frises et leurs groupes. (Sans celle du tutoriel s'il est
+  /// masqué : voir isOffered.)
   Future<void> _loadTimelines() async {
     final List<Timeline> timelines = await TimelineService().getAllTimelines();
     final Map<String, String> groupOf = await TimelineRules.groups();
     if (!mounted) return;
     setState(() {
-      _timelines = timelines;
+      _timelines = timelines.where((timeline) => isOffered(timeline.id)).toList();
       _groupOf = groupOf;
     });
   }
@@ -115,7 +118,7 @@ class _CreateSceneDialogState extends State<CreateSceneDialog> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

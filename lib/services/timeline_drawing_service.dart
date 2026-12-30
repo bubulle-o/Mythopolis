@@ -8,6 +8,7 @@ import 'package:mythopolis/services/database_helper.dart';
 import 'package:mythopolis/utils/calendar_math.dart';
 import 'package:mythopolis/utils/default_icon_colors.dart';
 import 'package:mythopolis/utils/scene_dates.dart';
+import 'package:mythopolis/utils/sorting.dart';
 import 'package:mythopolis/utils/timeline_order.dart';
 
 /// Un calendrier, et son décalage (voir RelatedCalendar.offsetHours).
@@ -67,7 +68,6 @@ class TimelineDrawingService {
         durationCount, durationUnit
       FROM scenes
       WHERE id IN (SELECT sceneId FROM sceneTimelines WHERE timelineId IN ($marks))
-      ORDER BY name COLLATE NOCASE
     ''', ids);
     final positions =
         await db.query('scenePositions', where: 'timelineId IN ($marks)', whereArgs: ids);
@@ -75,7 +75,7 @@ class TimelineDrawingService {
     final Map<String, _PlacedCalendar> calendars = await _loadCalendars(calendarId);
     final TimelineOrder order = TimelineOrder.of(
       [
-        for (final row in rows)
+        for (final row in sortRows(rows))
           _read(Scene.fromMap(row), calendars, timelinesOf[row['id']]!, withSides: withSides),
       ],
       [

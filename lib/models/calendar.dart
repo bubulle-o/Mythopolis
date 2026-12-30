@@ -15,8 +15,8 @@ class Calendar {
   /// Nom affiché.
   final String name;
 
-  /// Couleur de l'icône (ARGB en entier, ou le nombre d'une texture : voir
-  /// IconTextures). null = couleur par défaut du thème.
+  /// Couleur de l'icône, sur la bande du haut (ARGB en entier, ou le nombre
+  /// d'une texture : voir IconTextures). null = couleur par défaut (doré).
   final int? color;
 
   const Calendar({required this.id, required this.name, this.color});

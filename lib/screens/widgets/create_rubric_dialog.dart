@@ -3,6 +3,8 @@ import 'package:mythopolis/models/rubric_template.dart';
 import 'package:mythopolis/providers/rubric_provider.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/services/rubric_template_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 import 'package:provider/provider.dart';
 
 
@@ -23,6 +25,7 @@ class CreateRubricDialog extends StatefulWidget {
   static Future<String?> show(BuildContext context, String parentFolder) {
     return showDialog<String>(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) => CreateRubricDialog(parentFolder: parentFolder),
     );
   }
@@ -34,8 +37,11 @@ class CreateRubricDialog extends StatefulWidget {
 class _CreateRubricDialogState extends State<CreateRubricDialog> {
   final TextEditingController _nameController = TextEditingController();
 
-  // Templates de rubrique, lues une fois à l'ouverture
-  late final Future<List<RubricTemplate>> _templates = RubricTemplateService().getAllTemplates();
+  // Templates de rubrique, lues une fois à l'ouverture (sans celle du
+  // tutoriel s'il est masqué : voir isOffered)
+  late final Future<List<RubricTemplate>> _templates = RubricTemplateService()
+      .getAllTemplates()
+      .then((all) => all.where((template) => isOffered(template.id)).toList());
 
   String? _selectedTemplateId; // template choisie (null = aucune)
   String? _error;              // message sous les champs
@@ -65,7 +71,7 @@ class _CreateRubricDialogState extends State<CreateRubricDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString().replaceFirst('Exception: ', '');
+          _error = errorMessage(e);
           _isCreating = false;
         });
       }

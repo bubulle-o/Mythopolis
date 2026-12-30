@@ -12,8 +12,9 @@ import 'package:provider/provider.dart';
 //          CADRE DES MENUS ET DES FENÊTRES         //
 //////////////////////////////////////////////////////
 
-// Toutes les fenêtres et les menus de l'appli (sauf « Ajouter » et le
-// recadrage d'image) sont dessinés de la même façon :
+// Toutes les fenêtres et les menus de l'appli (sauf « Ajouter », qui a son
+// propre cadre, voir AddFrame, et le recadrage d'image) sont dessinés de
+// la même façon :
 // - un FOND (texture back.jpg du thème : sombre ou clair) ;
 // - un BORD de quelques pixels, en texture dorée (gold.jpg, la même pour
 //   les deux thèmes, directement dans lib/graphism/) ;
@@ -199,6 +200,331 @@ class MenuFrame extends StatelessWidget {
     );
   }
 }
+
+
+//////////////////////////////////////////////////////
+//            LE CADRE ORNÉ (ENCADRÉ DES SCÈNES)    //
+//////////////////////////////////////////////////////
+
+/// Le cadre de l'encadré des scènes : un ornement en méandre dans chaque
+/// coin, un trait épais entre deux coins et, à l'intérieur, un trait fin en
+/// escalier. Le marbre n'est QUE dans le trait fin : entre les deux traits,
+/// on voit la page.
+///
+/// Tout est dessiné par le code (pas d'image de cadre) : la texture dorée
+/// est découpée selon la forme des traits (voir _OrnateGold), et le marbre
+/// selon le trait fin (voir _OrnateInside). Les coins gardent toujours la
+/// même taille ; seuls les traits droits s'allongent.
+class OrnateFrame extends StatelessWidget {
+  final Widget child;
+
+  /// Du bord du cadre au contenu : assez pour qu'il ne touche jamais les
+  /// marches des coins.
+  static const EdgeInsets _padding = EdgeInsets.symmetric(horizontal: 26, vertical: 28);
+
+  /// Hauteur minimale : en dessous, les coins du haut et du bas se
+  /// toucheraient.
+  static const double _minHeight = 100;
+
+  const OrnateFrame({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: MenuLook.theme(context),
+      child: DefaultTextStyle.merge(
+        style: TextStyle(color: MenuLook.text(context)),
+        child: Stack(
+          children: [
+            // 1. Le marbre, à l'intérieur du trait fin
+            Positioned.fill(
+              child: ClipPath(
+                clipper: const _OrnateInside(),
+                child: _Texture(_menuAsset(context, 'back.jpg')),
+              ),
+            ),
+            // 2. Les traits et les coins dorés
+            const Positioned.fill(
+              child: ClipPath(clipper: _OrnateGold(), child: _Texture(_goldAsset)),
+            ),
+            // 3. Le contenu : c'est LUI qui donne sa taille au cadre.
+            //    (Material transparent : effets de survol visibles)
+            Material(
+              type: MaterialType.transparency,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: _minHeight),
+                // Contenu très court : au milieu de la hauteur
+                child: Align(
+                  heightFactor: 1, // pas plus haut que le contenu
+                  child: Padding(padding: _padding, child: child),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Les mesures du cadre orné ──
+// Prises sur le modèle, en pixels du modèle, depuis le coin en haut à
+// gauche du cadre. Les trois autres coins sont le même, en miroir.
+
+/// Taille à l'écran d'un pixel du modèle : LE réglage pour agrandir ou
+/// réduire les ornements (_padding et _minHeight sont alors à adapter).
+const double _ornateScale = 0.28;
+
+/// Épaisseur des traits épais et du trait fin, en pixels de l'écran.
+const double _thickLine = 3;
+const double _thinLine = 1.5;
+
+/// L'ornement d'un coin : une seule ligne brisée, d'un crochet à l'autre.
+const List<Offset> _cornerLine = [
+  Offset(90, 23), // le crochet du haut
+  Offset(90, 7),
+  Offset(121, 7),
+  Offset(121, 51),
+  Offset(7, 51), // le petit carré du coin
+  Offset(7, 7),
+  Offset(52, 7),
+  Offset(52, 120),
+  Offset(7, 120), // le crochet de gauche
+  Offset(7, 91),
+  Offset(23, 91),
+];
+
+/// Les marches du trait fin, dans un coin : du trait du haut à celui de
+/// gauche.
+const List<Offset> _stepLine = [
+  Offset(141, 44),
+  Offset(141, 73),
+  Offset(69, 73),
+  Offset(69, 140),
+  Offset(39, 140),
+];
+
+/// Où commencent les traits épais, en haut et à gauche.
+const Offset _topLineStart = Offset(148, 21);
+const Offset _leftLineStart = Offset(22, 144);
+
+/// Un point du modèle, à sa place dans un cadre de taille [size].
+/// [right] / [bottom] : en miroir, pour les coins de droite / du bas.
+Offset _ornatePoint(Offset point, Size size, {bool right = false, bool bottom = false}) {
+  final Offset scaled = point * _ornateScale;
+  return Offset(
+    right ? size.width - scaled.dx : scaled.dx,
+    bottom ? size.height - scaled.dy : scaled.dy,
+  );
+}
+
+/// Le contour du trait fin, dans le sens des aiguilles d'une montre depuis
+/// le coin en haut à gauche.
+List<Offset> _insideCorners(Size size) => [
+      for (final Offset point in _stepLine.reversed) _ornatePoint(point, size),
+      for (final Offset point in _stepLine) _ornatePoint(point, size, right: true),
+      for (final Offset point in _stepLine.reversed)
+        _ornatePoint(point, size, right: true, bottom: true),
+      for (final Offset point in _stepLine) _ornatePoint(point, size, bottom: true),
+    ];
+
+/// Découpe le marbre : l'intérieur du trait fin.
+class _OrnateInside extends CustomClipper<Path> {
+  const _OrnateInside();
+
+  @override
+  Path getClip(Size size) => Path()..addPolygon(_insideCorners(size), true);
+
+  @override
+  bool shouldReclip(_OrnateInside oldClipper) => false;
+}
+
+/// Découpe la texture dorée : tous les traits du cadre. Chaque morceau de
+/// trait est un petit rectangle : les angles et les bouts sont bien carrés.
+class _OrnateGold extends CustomClipper<Path> {
+  const _OrnateGold();
+
+  @override
+  Path getClip(Size size) {
+    final Path path = Path();
+
+    /// Un trait droit de [a] à [b]. (Il dépasse d'une demi-épaisseur à
+    /// chaque bout : deux traits qui se touchent font un angle plein.)
+    void line(Offset a, Offset b, double thickness) =>
+        path.addRect(Rect.fromPoints(a, b).inflate(thickness / 2));
+
+    // Les quatre coins
+    for (final bool right in [false, true]) {
+      for (final bool bottom in [false, true]) {
+        final List<Offset> corner = [
+          for (final Offset point in _cornerLine)
+            _ornatePoint(point, size, right: right, bottom: bottom),
+        ];
+        for (int i = 1; i < corner.length; i++) {
+          line(corner[i - 1], corner[i], _thickLine);
+        }
+      }
+    }
+
+    // Les quatre traits épais, entre les coins
+    for (final bool far in [false, true]) {
+      // En haut, puis en bas
+      line(_ornatePoint(_topLineStart, size, bottom: far),
+          _ornatePoint(_topLineStart, size, right: true, bottom: far), _thickLine);
+      // À gauche, puis à droite
+      line(_ornatePoint(_leftLineStart, size, right: far),
+          _ornatePoint(_leftLineStart, size, right: far, bottom: true), _thickLine);
+    }
+
+    // Le trait fin, qui revient à son point de départ
+    final List<Offset> inside = _insideCorners(size);
+    for (int i = 0; i < inside.length; i++) {
+      line(inside[i], inside[(i + 1) % inside.length], _thinLine);
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(_OrnateGold oldClipper) => false;
+}
+
+
+//////////////////////////////////////////////////////
+//        LE CADRE DE LA FENÊTRE « AJOUTER »        //
+//////////////////////////////////////////////////////
+
+/// Le cadre de la fenêtre « Ajouter » (accueil et dossiers) :
+/// - un trait FIN, rectangle simple, rempli de marbre ;
+/// - un trait ÉPAIS qui en fait le tour, plus loin, et rentre à l'intérieur
+///   à chaque coin ;
+/// - un petit CARRÉ vide à l'extérieur de chaque coin.
+/// En dehors du trait fin, c'est transparent : on voit la page.
+///
+/// Même méthode que OrnateFrame : la texture dorée est découpée selon la
+/// forme des traits (voir _AddGold). Les coins gardent toujours la même
+/// taille ; seuls les traits droits s'allongent avec le contenu.
+class AddFrame extends StatelessWidget {
+  final Widget child;
+
+  /// Du bord du cadre au contenu. À gauche et à droite : plus loin que
+  /// l'angle rentrant des coins (_addNotch), pour que rien ne le touche.
+  static const EdgeInsets _padding = EdgeInsets.symmetric(horizontal: 54, vertical: 34);
+
+  const AddFrame({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: MenuLook.theme(context),
+      child: DefaultTextStyle.merge(
+        style: TextStyle(color: MenuLook.text(context)),
+        child: Stack(
+          children: [
+            // 1. Le marbre, à l'intérieur du trait fin
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(_addInset),
+                child: _Texture(_menuAsset(context, 'back.jpg')),
+              ),
+            ),
+            // 2. Les traits dorés
+            const Positioned.fill(
+              child: ClipPath(clipper: _AddGold(), child: _Texture(_goldAsset)),
+            ),
+            // 3. Le contenu : c'est LUI qui donne sa taille au cadre.
+            //    (Material transparent : effets de survol visibles)
+            Material(
+              type: MaterialType.transparency,
+              child: Padding(padding: _padding, child: child),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Les mesures du cadre « Ajouter » ──
+// En pixels de l'écran, depuis le bord du cadre, au MILIEU des traits.
+
+/// Épaisseur du trait épais, et du trait fin (rectangle et petits carrés).
+const double _addThickLine = 4.5;
+const double _addThinLine = 2.5;
+
+/// Le trait épais, le long des bords (la moitié de son épaisseur : il
+/// touche juste le bord du cadre).
+const double _addEdge = _addThickLine / 2;
+
+/// Le bord extérieur des petits carrés.
+const double _addSquare = 3;
+
+/// Le trait fin (c'est aussi le bord intérieur des petits carrés).
+const double _addInset = 20;
+
+/// L'angle rentrant du trait épais, dans chaque coin.
+const double _addNotch = 47;
+
+/// Découpe la texture dorée : tous les traits du cadre « Ajouter ».
+class _AddGold extends CustomClipper<Path> {
+  const _AddGold();
+
+  @override
+  Path getClip(Size size) {
+    final Path path = Path();
+
+    /// Un trait droit de [a] à [b]. (Il dépasse d'une demi-épaisseur à
+    /// chaque bout : deux traits qui se touchent font un angle plein.)
+    void line(Offset a, Offset b, double thickness) =>
+        path.addRect(Rect.fromPoints(a, b).inflate(thickness / 2));
+
+    /// Les quatre côtés d'un rectangle, en trait fin.
+    void thinRect(Rect rect) {
+      line(rect.topLeft, rect.topRight, _addThinLine);
+      line(rect.topRight, rect.bottomRight, _addThinLine);
+      line(rect.bottomRight, rect.bottomLeft, _addThinLine);
+      line(rect.bottomLeft, rect.topLeft, _addThinLine);
+    }
+
+    // Le grand rectangle fin, autour du marbre
+    thinRect((Offset.zero & size).deflate(_addInset));
+
+    // Les quatre coins : le même dessin, en miroir à droite et en bas
+    for (final bool right in [false, true]) {
+      for (final bool bottom in [false, true]) {
+        /// Un point du coin en haut à gauche, mis en miroir si besoin.
+        Offset at(double x, double y) =>
+            Offset(right ? size.width - x : x, bottom ? size.height - y : y);
+
+        // Le petit carré, à l'extérieur du trait fin
+        thinRect(Rect.fromPoints(at(_addSquare, _addSquare), at(_addInset, _addInset)));
+
+        // Le trait épais qui rentre : du bord du haut (ou du bas) à
+        // l'angle, puis de l'angle au bord de gauche (ou de droite)
+        line(at(_addNotch, _addEdge), at(_addNotch, _addNotch), _addThickLine);
+        line(at(_addNotch, _addNotch), at(_addEdge, _addNotch), _addThickLine);
+      }
+    }
+
+    // Les quatre traits épais, le long des bords, d'un coin à l'autre
+    final double right = size.width - _addEdge;
+    final double bottom = size.height - _addEdge;
+    for (final double y in [_addEdge, bottom]) {
+      line(Offset(_addNotch, y), Offset(size.width - _addNotch, y), _addThickLine);
+    }
+    for (final double x in [_addEdge, right]) {
+      line(Offset(x, _addNotch), Offset(x, size.height - _addNotch), _addThickLine);
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(_AddGold oldClipper) => false;
+}
+
+
+//////////////////////////////////////////////////////
+//             LES TEXTURES ET LE TRAIT             //
+//////////////////////////////////////////////////////
 
 /// Une texture qui couvre toute sa place, réduite au maximum puis
 /// recadrée (le surplus est coupé, centré).
@@ -456,15 +782,21 @@ class _BelowLayout extends SingleChildLayoutDelegate {
 /// défaut : la couleur du texte des menus, selon le thème).
 /// Au survol : curseur main et voile de la même couleur à 10 %, aux coins
 /// arrondis, comme les icônes des grilles.
+/// [image] : un dessin à la place de l'icône (l'étoile des favoris).
 class MenuRow extends StatefulWidget {
+  /// Taille de l'icône (ou du dessin).
+  static const double iconSize = 20;
+
   final IconData? icon;
+  final Widget? image;
   final String label;
   final VoidCallback onTap;
   final Color? color;
 
   const MenuRow({
     super.key,
-    required this.icon,
+    this.icon,
+    this.image,
     required this.label,
     required this.onTap,
     this.color,
@@ -497,9 +829,12 @@ class _MenuRowState extends State<MenuRow> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (widget.icon != null) ...[
+              if (widget.image != null) ...[
+                widget.image!,
+                const SizedBox(width: 12),
+              ] else if (widget.icon != null) ...[
                 // (SmallIcon : les frises ont leur propre image)
-                SmallIcon(widget.icon!, size: 20, color: color),
+                SmallIcon(widget.icon!, size: MenuRow.iconSize, color: color),
                 const SizedBox(width: 12),
               ],
               Flexible(child: Text(widget.label, style: TextStyle(color: color))),

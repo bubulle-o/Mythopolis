@@ -37,7 +37,11 @@ class Dictionary {
 //                 MOT DU DICTIONNAIRE              //
 //////////////////////////////////////////////////////
 
-/// Un mot de vocabulaire d'un dictionnaire, avec sa définition.
+/// Un mot de vocabulaire d'un dictionnaire, avec UNE définition.
+///
+/// Un mot à deux définitions, ce sont deux DictionaryWord de même [name] :
+/// chacun a son ID (on peut citer l'un ou l'autre), sa prononciation, son
+/// type et son genre. La page du dictionnaire les réunit sous un seul mot.
 ///
 /// Dans un texte (note, zone de texte, rubrique, pin, autre définition),
 /// un mot du dictionnaire est un lien interne `https://word_00012`, suivi
@@ -68,6 +72,11 @@ class DictionaryWord {
   /// Facultatif : le genre (pour un nom). null = pas de genre.
   final WordGender? gender;
 
+  /// Le numéro de cette définition, quand le mot en a plusieurs : 1 pour la
+  /// première ajoutée, 2 pour la suivante… null s'il n'en a qu'une. Pas
+  /// rangé en base : calculé à la lecture (voir DictionaryService).
+  final int? definitionNumber;
+
   const DictionaryWord({
     required this.id,
     required this.parentDictionary,
@@ -76,10 +85,12 @@ class DictionaryWord {
     this.pronunciation,
     this.wordType,
     this.gender,
+    this.definitionNumber,
   });
 
   /// Ligne de la table dictionaryWords → mot.
-  factory DictionaryWord.fromMap(Map<String, Object?> map) => DictionaryWord(
+  factory DictionaryWord.fromMap(Map<String, Object?> map, {int? definitionNumber}) =>
+      DictionaryWord(
         id: map['id'] as String,
         parentDictionary: map['parentDictionary'] as String,
         name: map['name'] as String,
@@ -87,7 +98,20 @@ class DictionaryWord {
         pronunciation: map['pronunciation'] as String?,
         wordType: map['wordType'] as String?,
         gender: WordGender.fromCode(map['gender'] as String?),
+        definitionNumber: definitionNumber,
       );
+
+  /// Le numéro de la définition en indice (« ₂ ») ; vide s'il n'y en a pas.
+  /// (Ce sont des caractères « indice » : pas besoin de style.)
+  String get definitionMark {
+    const String digits = '₀₁₂₃₄₅₆₇₈₉';
+    final String number = definitionNumber?.toString() ?? '';
+    return number.split('').map((d) => d.isEmpty ? '' : digits[int.parse(d)]).join();
+  }
+
+  /// Le mot tel qu'il est montré dans les listes : « elfe₂ ». (Dans les
+  /// textes, c'est [name] qui est écrit, sans numéro.)
+  String get displayName => '$name$definitionMark';
 
   /// Mot → ligne de la table dictionaryWords.
   Map<String, Object?> toMap() => {

@@ -70,7 +70,8 @@ class ButtonCluster extends StatefulWidget {
   final AppTheme theme;
   /// Chaque action reçoit le contexte du bouton (pour placer un menu).
   final void Function(BuildContext anchor) onParameters;
-  final void Function(BuildContext anchor) onAdd;
+  /// null : pas de bouton + (favoris).
+  final void Function(BuildContext anchor)? onAdd;
   final VoidCallback onSearch;
   /// Recherche ouverte : la loupe devient search_close.png.
   final bool searchActive;
@@ -131,7 +132,7 @@ class _ButtonClusterState extends State<ButtonCluster> {
   Widget _hitArea({
     required _ClusterButton button,
     required Rect imageArea,
-    required String tooltip,
+    String? tooltip,
     required void Function(BuildContext anchor) onTap,
   }) {
     return _RoundHitArea(
@@ -160,13 +161,14 @@ class _ButtonClusterState extends State<ButtonCluster> {
   @override
   Widget build(BuildContext context) {
     final VoidCallback? onBack = widget.onBack;
+    final onAdd = widget.onAdd;
 
     return Stack(
       children: [
         // ── Les images, du dessous vers le dessus ──
         _layer('settings.png', _ClusterButton.settings), // 1 : sous le décor
         _layer('big_button.png'), // 2 : le décor
-        _layer('add.png', _ClusterButton.add), // 3 et 4 : par-dessus
+        if (onAdd != null) _layer('add.png', _ClusterButton.add), // 3 : par-dessus
         _layer(widget.searchActive ? 'search_close.png' : 'search.png',
             _ClusterButton.search),
         if (onBack != null) _layer('return.png', _ClusterButton.back),
@@ -177,26 +179,25 @@ class _ButtonClusterState extends State<ButtonCluster> {
         _hitArea(
           button: _ClusterButton.settings,
           imageArea: ButtonCluster.settingsArea,
-          tooltip: 'Paramètres',
           onTap: widget.onParameters,
         ),
-        _hitArea(
-          button: _ClusterButton.add,
-          imageArea: ButtonCluster.addArea,
-          tooltip: 'Ajouter',
-          onTap: widget.onAdd,
-        ),
+        if (onAdd != null)
+          _hitArea(
+            button: _ClusterButton.add,
+            imageArea: ButtonCluster.addArea,
+            tooltip: 'Ajouter (Ctrl+N)',
+            onTap: onAdd,
+          ),
         _hitArea(
           button: _ClusterButton.search,
           imageArea: ButtonCluster.searchArea,
-          tooltip: widget.searchActive ? 'Fermer la recherche' : 'Rechercher',
+          tooltip: widget.searchActive ? 'Fermer la recherche (Échap)' : 'Rechercher (Ctrl+F)',
           onTap: (_) => widget.onSearch(),
         ),
         if (onBack != null)
           _hitArea(
             button: _ClusterButton.back,
             imageArea: ButtonCluster.backArea,
-            tooltip: 'Retour',
             onTap: (_) => onBack(),
           ),
       ],
@@ -206,12 +207,14 @@ class _ButtonClusterState extends State<ButtonCluster> {
 
 
 /// Zone cliquable RONDE et INVISIBLE posée sur un bouton dessiné : curseur
-/// main, infobulle. Elle ne dessine rien : elle prévient seulement le
-/// groupe quand la souris entre / sort ([onHover]) et quand on appuie /
-/// relâche ([onPressed]).
+/// main. Elle ne dessine rien : elle prévient seulement le groupe quand la
+/// souris entre / sort ([onHover]) et quand on appuie / relâche
+/// ([onPressed]).
+/// [tooltip] : infobulle, seulement pour un bouton qui a un raccourci
+/// clavier (elle l'écrit) ; null = aucune.
 class _RoundHitArea extends StatelessWidget {
   final Rect rect;
-  final String tooltip;
+  final String? tooltip;
   final ValueChanged<bool> onHover;
   final ValueChanged<bool> onPressed;
   final void Function(BuildContext anchor) onTap;
@@ -226,28 +229,29 @@ class _RoundHitArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Widget area = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => onHover(true),
+      onExit: (_) => onHover(false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => onPressed(true),
+        onTapCancel: () => onPressed(false),
+        onTapUp: (_) {
+          onPressed(false);
+          onTap(context);
+        },
+        // Rien à dessiner : la zone est transparente
+        child: const SizedBox.expand(),
+      ),
+    );
+
     return Positioned.fromRect(
       rect: rect,
       // ClipOval : le clic n'est pris QUE dans le cercle (les coins du
       // carré laissent passer vers les autres boutons)
-      // (Pas d'infobulle : le nom du bouton ne s'affiche pas au survol)
       child: ClipOval(
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => onHover(true),
-          onExit: (_) => onHover(false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => onPressed(true),
-            onTapCancel: () => onPressed(false),
-            onTapUp: (_) {
-              onPressed(false);
-              onTap(context);
-            },
-            // Rien à dessiner : la zone est transparente
-            child: const SizedBox.expand(),
-          ),
-        ),
+        child: tooltip == null ? area : Tooltip(message: tooltip!, child: area),
       ),
     );
   }

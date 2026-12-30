@@ -28,8 +28,8 @@ class SceneTimelineTab extends StatefulWidget {
   /// Un clic sur une autre scène.
   final ValueChanged<Scene> onOpen;
 
-  /// Le bouton « Changer de frises ».
-  final VoidCallback onChangeTimelines;
+  /// Le bouton « Changer de frises » (null : pas de bouton).
+  final VoidCallback? onChangeTimelines;
 
   const SceneTimelineTab({
     super.key,
@@ -157,11 +157,12 @@ class _SceneTimelineTabState extends State<SceneTimelineTab> {
           spacing: 12,
           children: [
             const Text("Cette scène n'est sur aucune frise."),
-            TextButton.icon(
-              onPressed: widget.onChangeTimelines,
-              icon: const SmallIcon(timelineIcon),
-              label: const Text('Changer de frises'),
-            ),
+            if (widget.onChangeTimelines != null)
+              TextButton.icon(
+                onPressed: widget.onChangeTimelines,
+                icon: const SmallIcon(timelineIcon),
+                label: const Text('Changer de frises'),
+              ),
           ],
         ),
       );

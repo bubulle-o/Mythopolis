@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mythopolis/models/folder.dart';
 import 'package:mythopolis/models/icon_style.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
+import 'package:mythopolis/utils/theme_assets.dart';
 
 
 //////////////////////////////////////////////////////
@@ -11,7 +12,8 @@ import 'package:mythopolis/screens/widgets/object_icons.dart';
 /// L'icône posée au bout d'un ruban (voir FramedPage). Trois sortes :
 /// - [TabIcon.image] : une image de lib/graphism/onglet/ ;
 /// - [TabIcon.folder] : l'icône dossier par défaut de l'appli ;
-/// - [TabIcon.flutter] : une icône Flutter (PROVISOIRE : dictionnaires).
+/// - [TabIcon.text] : des lettres, dans la police des grands titres
+///   (« Dd » : dictionnaires).
 ///
 /// Elle remplit la place que lui donne le ruban, sans être déformée. Une image
 /// qui paraît trop grosse ou mal centrée se règle avec [scale] et [shift] ;
@@ -23,10 +25,10 @@ class TabIcon extends StatelessWidget {
   /// Nom de l'image dans lib/graphism/onglet/ (null = pas une image).
   final String? asset;
 
-  /// Icône Flutter (null = pas une icône Flutter).
-  final IconData? icon;
+  /// Les lettres à écrire (null = pas des lettres).
+  final String? text;
 
-  /// Image : sa taille (1 = toute la place).
+  /// Image ou lettres : leur taille (1 = toute la place).
   final double scale;
 
   /// Image : son décalage, en fraction de la largeur de la place (négatif =
@@ -45,19 +47,18 @@ class TabIcon extends StatelessWidget {
     this.shift = 0,
     this.stretchX = 1,
     this.stretchY = 1,
-  }) : icon = null;
+  }) : text = null;
 
-  const TabIcon.flutter(IconData this.icon, {super.key})
+  const TabIcon.text(String this.text, {super.key, this.scale = 1})
       : asset = null,
-        scale = 1,
         shift = 0,
         stretchX = 1,
         stretchY = 1;
 
-  /// Ni image, ni icône Flutter : le dossier par défaut.
+  /// Ni image, ni lettres : le dossier par défaut.
   const TabIcon.folder({super.key})
       : asset = null,
-        icon = null,
+        text = null,
         scale = 1,
         shift = 0,
         stretchX = 1,
@@ -90,20 +91,38 @@ class TabIcon extends StatelessWidget {
       );
     }
 
-    // Icônes carrées : aussi hautes que la place disponible
+    // Lettres : aussi grandes que la place le permet (FittedBox les agrandit
+    // ou les réduit sans les déformer ; la taille 40 ne compte donc pas)
+    final String? text = this.text;
+    if (text != null) {
+      return FractionalTranslation(
+        // Un peu plus bas : la police laisse du vide sous les lettres
+        translation: const Offset(0, 0.07),
+        child: FractionallySizedBox(
+          widthFactor: scale,
+          heightFactor: scale,
+          child: FittedBox(
+            child: Text(
+              text,
+              // (Toujours la même taille, même si Windows agrandit les textes)
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                  color: color, fontFamily: kTitleFont, fontSize: 40, height: 1),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Le dossier, carré : aussi haut que la place disponible
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final double size = constraints.biggest.shortestSide;
-        return Center(
-          child: icon != null
-              ? Icon(icon, size: size, color: color)
-              : ObjectIcon(
-                  kind: ObjectKind.folder,
-                  style: IconStyle(Folder.defaultIconDesign, [color.toARGB32()]),
-                  size: size,
-                ),
-        );
-      },
+      builder: (context, constraints) => Center(
+        child: ObjectIcon(
+          kind: ObjectKind.folder,
+          style: IconStyle(Folder.defaultIconDesign, [color.toARGB32()]),
+          size: constraints.biggest.shortestSide,
+        ),
+      ),
     );
   }
 }

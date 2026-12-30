@@ -1,9 +1,13 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:ui' as ui;
 
+import 'package:flutter/painting.dart' show decodeImageFromList;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:mythopolis/services/user_graphism.dart';
+import 'package:mythopolis/utils/enum.dart';
+import 'package:mythopolis/utils/image_processing.dart';
 
 
 //////////////////////////////////////////////////////
@@ -19,12 +23,17 @@ class ShapeInfo {
   /// PNG recadré sur la partie visible de la forme (sans marges).
   final Uint8List bytes;
 
+  /// La même image, déjà décodée : elle sert de pochoir pour découper les
+  /// photos à l'affichage (voir PhotoInShape).
+  final ui.Image image;
+
   /// Largeur / hauteur de la forme recadrée (1 = carré).
   final double aspectRatio;
 
   const ShapeInfo({
     required this.assetPath,
     required this.bytes,
+    required this.image,
     required this.aspectRatio,
   });
 
@@ -101,7 +110,12 @@ class ShapeCatalog {
         : (await rootBundle.load(assetPath)).buffer.asUint8List();
 
     final (Uint8List png, double aspectRatio) = await trim(bytes);
-    return ShapeInfo(assetPath: assetPath, bytes: png, aspectRatio: aspectRatio);
+    return ShapeInfo(
+      assetPath: assetPath,
+      bytes: png,
+      image: await decodeImageFromList(png),
+      aspectRatio: aspectRatio,
+    );
   }
 
   /// Retire les marges transparentes d'un PNG de forme.
@@ -127,7 +141,8 @@ class ShapeCatalog {
 //////////////////////////////////////////////////////
 
 /// Copie du PNG où chaque pixel devient gris 9E9E9E (= kEmptyPhotoGrey),
-/// avec SA transparence d'origine.
+/// avec SA transparence d'origine. Réduite si elle est très grande (voir
+/// kUserGraphismMaxSide).
 /// Fonction de premier niveau : elle tourne dans un isolate.
 Uint8List _greyShape(Uint8List bytes) {
   final img.Image? decoded = img.decodePng(bytes);
@@ -135,7 +150,8 @@ Uint8List _greyShape(Uint8List bytes) {
 
   // Toujours 4 canaux (rouge, vert, bleu, transparence) sur 8 bits :
   // un PNG sans transparence ou en palette est d'abord converti
-  final img.Image image = decoded.convert(format: img.Format.uint8, numChannels: 4);
+  final img.Image image = shrinkTransparent(decoded, kUserGraphismMaxSide)
+      .convert(format: img.Format.uint8, numChannels: 4);
 
   for (final pixel in image) {
     pixel

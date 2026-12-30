@@ -8,6 +8,7 @@ import 'package:mythopolis/screens/widgets/menu_frame.dart';
 import 'package:mythopolis/screens/widgets/quill_toolbar_editor.dart';
 import 'package:mythopolis/utils/quill_clipboard.dart';
 import 'package:mythopolis/utils/text_textures.dart';
+import 'package:mythopolis/utils/error_message.dart';
 
 
 //////////////////////////////////////////////////////
@@ -23,19 +24,24 @@ import 'package:mythopolis/utils/text_textures.dart';
 /// liens web, et mots du dictionnaire : une définition peut citer
 /// d'autres mots).
 ///
-/// « Valider » appelle [onSubmit] avec ce qui est rempli. S'il échoue (ex.
-/// mot déjà dans le dictionnaire), le message s'affiche et la fenêtre
-/// reste ouverte.
+/// « Valider » appelle [onSubmit] avec ce qui est rempli ; il répond true
+/// si le mot est enregistré. S'il répond false (le mot existe déjà, et on a
+/// renoncé à lui ajouter une définition) ou échoue (le message s'affiche),
+/// la fenêtre reste ouverte.
 class WordEditDialog extends StatefulWidget {
   final String title;
   /// Le mot à modifier (null : nouvelle entrée, champs vides).
   final DictionaryWord? initial;
-  final Future<void> Function(WordDraft draft) onSubmit;
+  /// « Ajouter une définition » : le mot qui la reçoit, déjà écrit et pas
+  /// modifiable (null : le mot s'écrit librement).
+  final String? fixedName;
+  final Future<bool> Function(WordDraft draft) onSubmit;
 
   const WordEditDialog({
     super.key,
     required this.title,
     this.initial,
+    this.fixedName,
     required this.onSubmit,
   });
 
@@ -44,12 +50,18 @@ class WordEditDialog extends StatefulWidget {
     BuildContext context, {
     required String title,
     DictionaryWord? initial,
-    required Future<void> Function(WordDraft draft) onSubmit,
+    String? fixedName,
+    required Future<bool> Function(WordDraft draft) onSubmit,
   }) {
     return showDialog(
       context: context,
       barrierDismissible: false, // un clic à côté ne perd pas la saisie
-      builder: (context) => WordEditDialog(title: title, initial: initial, onSubmit: onSubmit),
+      builder: (context) => WordEditDialog(
+        title: title,
+        initial: initial,
+        fixedName: fixedName,
+        onSubmit: onSubmit,
+      ),
     );
   }
 
@@ -60,7 +72,7 @@ class WordEditDialog extends StatefulWidget {
 class _WordEditDialogState extends State<WordEditDialog> {
   // Champs simples, préremplis avec le mot modifié (s'il y en a un)
   late final TextEditingController _nameController =
-      TextEditingController(text: widget.initial?.name ?? '');
+      TextEditingController(text: widget.fixedName ?? widget.initial?.name ?? '');
   late final TextEditingController _pronunciationController =
       TextEditingController(text: widget.initial?.pronunciation ?? '');
   late final TextEditingController _typeController =
@@ -82,11 +94,10 @@ class _WordEditDialogState extends State<WordEditDialog> {
   void initState() {
     super.initState();
     final String definition = widget.initial?.definition ?? '';
-    _definitionController = QuillController(
+    // Copier-coller sous Windows, sans les images (voir quill_clipboard.dart)
+    _definitionController = TextOnlyQuillController(
       document: definition.isNotEmpty ? Document.fromJson(jsonDecode(definition)) : Document(),
       selection: const TextSelection.collapsed(offset: 0),
-      // Copier-coller qui marche sous Windows (voir quill_clipboard.dart)
-      config: appQuillControllerConfig,
     );
     // Pour (dés)activer « Valider » selon que le mot et la définition
     // sont remplis
@@ -136,13 +147,18 @@ class _WordEditDialogState extends State<WordEditDialog> {
       gender: _gender,
     );
     try {
-      await widget.onSubmit(draft);
-      if (mounted) Navigator.pop(context);
+      final bool isSaved = await widget.onSubmit(draft);
+      if (!mounted) return;
+      if (isSaved) {
+        Navigator.pop(context);
+      } else {
+        setState(() => _saving = false); // on peut corriger le mot
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }
@@ -178,7 +194,8 @@ class _WordEditDialogState extends State<WordEditDialog> {
                     flex: 2,
                     child: TextField(
                       controller: _nameController,
-                      autofocus: true,
+                      enabled: widget.fixedName == null, // grisé s'il est imposé
+                      autofocus: widget.fixedName == null,
                       decoration: const InputDecoration(labelText: 'Mot *'),
                     ),
                   ),
@@ -186,6 +203,7 @@ class _WordEditDialogState extends State<WordEditDialog> {
                   Expanded(
                     child: TextField(
                       controller: _pronunciationController,
+                      autofocus: widget.fixedName != null, // 1er champ à remplir
                       decoration: const InputDecoration(
                         labelText: 'Prononciation',
                         hintText: 'ex. ɛlf',

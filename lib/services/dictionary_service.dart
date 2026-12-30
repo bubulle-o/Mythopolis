@@ -9,9 +9,10 @@ import 'package:mythopolis/utils/tutorial_ids.dart';
 /// - les mots d'un dictionnaire (créer, modifier, supprimer, lire).
 ///
 /// Noms : un dictionnaire ne peut pas porter le nom d'un autre
-/// dictionnaire, et un mot ne peut pas être deux fois dans le même
-/// dictionnaire (majuscules ignorées : « Elfe » = « elfe »). Le même mot
-/// peut être dans deux dictionnaires différents.
+/// dictionnaire. Un mot, lui, peut avoir PLUSIEURS DÉFINITIONS : une ligne
+/// de la table par définition, avec le même mot (majuscules ignorées :
+/// « Elfe » = « elfe »), numérotées dans l'ordre d'ajout (elfe₁, elfe₂).
+/// L'écran prévient quand un mot existe déjà (voir [findWord]).
 class DictionaryService {
 
   static final DictionaryService _instance = DictionaryService._internal();
@@ -104,33 +105,80 @@ class DictionaryService {
   Future<List<DictionaryWord>> getWords(String dictionaryId) async {
     final db = await DatabaseHelper().database;
     final rows = await db.query('dictionaryWords',
-        where: 'parentDictionary = ?', whereArgs: [dictionaryId]);
-    return rows.map(DictionaryWord.fromMap).toList()
-      ..sort((a, b) => compareText(a.name, b.name));
+        where: 'parentDictionary = ?', whereArgs: [dictionaryId], orderBy: 'id');
+    return _numberedAndSorted(rows);
+  }
+
+  /// Lignes de la base (dans l'ordre des IDs, donc d'ajout) → mots de A à Z,
+  /// avec le numéro des définitions de ceux qui en ont plusieurs (elles se
+  /// suivent toujours dans la liste).
+  List<DictionaryWord> _numberedAndSorted(List<Map<String, Object?>> rows) {
+    // Même dictionnaire et même mot, majuscules ignorées
+    String keyOf(Map<String, Object?> row) =>
+        '${row['parentDictionary']} ${(row['name'] as String).toLowerCase()}';
+
+    // 1. Combien de fois chaque mot est là
+    final Map<String, int> totals = {};
+    for (final row in rows) {
+      totals.update(keyOf(row), (total) => total + 1, ifAbsent: () => 1);
+    }
+    // 2. Les numéros : seulement s'il y est au moins deux fois
+    final Map<String, int> seen = {};
+    final List<DictionaryWord> words = [
+      for (final row in rows)
+        DictionaryWord.fromMap(
+          row,
+          definitionNumber: totals[keyOf(row)] == 1
+              ? null
+              : seen.update(keyOf(row), (n) => n + 1, ifAbsent: () => 1),
+        ),
+    ];
+    // 3. De A à Z, sans les accents ; puis avec (« cote » et « côte » ne se
+    //    mélangent pas) ; puis par dictionnaire, et dans l'ordre d'ajout
+    return words
+      ..sort((a, b) {
+        final int byName = compareText(a.name, b.name);
+        if (byName != 0) return byName;
+        final int byAccents = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        if (byAccents != 0) return byAccents;
+        final int byDictionary = a.parentDictionary.compareTo(b.parentDictionary);
+        return byDictionary != 0 ? byDictionary : a.id.compareTo(b.id);
+      });
   }
 
   /// Tous les mots de tous les dictionnaires, de A à Z (sert à la fenêtre
   /// de choix d'un mot et à la recherche de l'accueil).
   Future<List<DictionaryWord>> getAllWords() async {
     final db = await DatabaseHelper().database;
-    final rows = await db.query('dictionaryWords');
-    return rows.map(DictionaryWord.fromMap).toList()
-      ..sort((a, b) => compareText(a.name, b.name));
+    return _numberedAndSorted(await db.query('dictionaryWords', orderBy: 'id'));
   }
 
   /// Le mot [id]. Erreur s'il n'existe plus.
   Future<DictionaryWord> loadWord(String id) async {
     final db = await DatabaseHelper().database;
-    final rows = await db.query('dictionaryWords', where: 'id = ?', whereArgs: [id]);
+    final rows = await db.query('dictionaryWords',
+        columns: ['parentDictionary'], where: 'id = ?', whereArgs: [id]);
     if (rows.isEmpty) throw Exception("Ce mot n'existe plus.");
-    return DictionaryWord.fromMap(rows.first);
+    // Lu avec tout son dictionnaire, pour connaître le numéro de sa
+    // définition
+    final words = await getWords(rows.first['parentDictionary'] as String);
+    return words.firstWhere((word) => word.id == id);
   }
 
+  /// Le mot [name] du dictionnaire [dictionaryId] (sa 1re définition), ou
+  /// null s'il n'y est pas (majuscules et espaces au bout ignorés).
+  Future<DictionaryWord?> findWord(String dictionaryId, String name) async =>
+      (await getWords(dictionaryId)).where((word) => _isSameWord(word.name, name)).firstOrNull;
+
+  /// « Elfe » et « elfe  » : le même mot.
+  bool _isSameWord(String a, String b) => a.trim().toLowerCase() == b.trim().toLowerCase();
+
   /// Ajoute le mot [draft] (mot, définition, et les champs facultatifs)
-  /// au dictionnaire [dictionaryId]. Refusé si le mot est vide ou déjà
-  /// dans ce dictionnaire.
+  /// au dictionnaire [dictionaryId]. Refusé si le mot est vide. S'il y est
+  /// déjà, c'est une définition de plus, écrite avec les mêmes majuscules.
   Future<DictionaryWord> createWord(String dictionaryId, WordDraft draft) async {
-    final String name = await _checkWordName(dictionaryId, draft.name);
+    final String cleanName = _checkWordName(draft.name);
+    final String name = (await findWord(dictionaryId, cleanName))?.name ?? cleanName;
     final db = await DatabaseHelper().database;
     final DictionaryWord word = DictionaryWord(
       id: await _generateId('dictionaryWords', _wordPrefix),
@@ -148,21 +196,39 @@ class DictionaryService {
   /// Remplace tout le contenu du mot [word] par [draft] (mêmes règles
   /// qu'à la création). Les textes qui le citent gardent leur texte à eux
   /// (ex. « elfes ») : seule la fenêtre de définition change.
+  ///
+  /// Si le mot lui-même change et qu'il a plusieurs définitions, elles
+  /// changent toutes de mot : elles restent ensemble.
   Future<void> updateWord(DictionaryWord word, WordDraft draft) async {
-    final String name = await _checkWordName(word.parentDictionary, draft.name, exceptId: word.id);
+    String name = _checkWordName(draft.name);
+    final List<DictionaryWord> words = await getWords(word.parentDictionary);
+    // Il devient un AUTRE mot, déjà là : mêmes majuscules que lui
+    if (!_isSameWord(word.name, name)) {
+      name = words.where((other) => _isSameWord(other.name, name)).firstOrNull?.name ?? name;
+    }
+
     final db = await DatabaseHelper().database;
-    await db.update(
-      'dictionaryWords',
-      {
-        'name': name,
-        'definition': draft.definition,
-        'pronunciation': draft.pronunciation,
-        'wordType': draft.wordType,
-        'gender': draft.gender?.code,
-      },
-      where: 'id = ?',
-      whereArgs: [word.id],
-    );
+    // Tout ou rien : le mot ne peut pas être changé à moitié
+    await db.transaction((txn) async {
+      // 1. Le mot, dans toutes ses définitions
+      for (final DictionaryWord other in words) {
+        if (!_isSameWord(other.name, word.name)) continue;
+        await txn.update('dictionaryWords', {'name': name},
+            where: 'id = ?', whereArgs: [other.id]);
+      }
+      // 2. Le reste, seulement dans celle qu'on modifie
+      await txn.update(
+        'dictionaryWords',
+        {
+          'definition': draft.definition,
+          'pronunciation': draft.pronunciation,
+          'wordType': draft.wordType,
+          'gender': draft.gender?.code,
+        },
+        where: 'id = ?',
+        whereArgs: [word.id],
+      );
+    });
   }
 
   /// Supprime le mot [id]. Là où il était placé, il redevient du texte
@@ -173,18 +239,10 @@ class DictionaryService {
     await LinkCleaner.removeDeadLinks();
   }
 
-  /// Mot nettoyé (espaces au bout retirés). Erreur s'il est vide, ou déjà
-  /// dans le dictionnaire [dictionaryId] (sous un autre ID que [exceptId]).
-  Future<String> _checkWordName(String dictionaryId, String name, {String? exceptId}) async {
+  /// Mot nettoyé (espaces au bout retirés). Erreur s'il est vide.
+  String _checkWordName(String name) {
     final String clean = name.trim();
     if (clean.isEmpty) throw Exception('Le mot est vide.');
-    final db = await DatabaseHelper().database;
-    final rows = await db.query(
-      'dictionaryWords',
-      where: 'parentDictionary = ? AND name = ? COLLATE NOCASE AND id != ?',
-      whereArgs: [dictionaryId, clean, exceptId ?? ''],
-    );
-    if (rows.isNotEmpty) throw Exception('« $clean » est déjà dans ce dictionnaire.');
     return clean;
   }
 

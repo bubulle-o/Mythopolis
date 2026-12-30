@@ -22,12 +22,13 @@ import 'package:mythopolis/utils/internal_links.dart';
 //               ENCADRÉ D'UNE SCÈNE                //
 //////////////////////////////////////////////////////
 
-// À droite de la page d'une scène, dans le cadre des menus (marbre noir,
-// bord doré) :
-// - SceneBox : l'encadré en lecture ;
+// À droite de la page d'une scène :
+// - SceneBox : l'encadré en lecture, dans le cadre orné (OrnateFrame) ;
 // - SceneBoxEditor : le même, à remplir ;
-// - SceneAppearanceEditor : « Apparence » (icône et frise), en édition.
+// - SceneAppearanceEditor : « Apparence » (icône et frise), en édition, dans
+//   le cadre des menus (MenuFrame).
 
+/// Autour du contenu d'« Apparence ».
 const EdgeInsets _padding = EdgeInsets.symmetric(horizontal: 16, vertical: 14);
 
 /// Le nom de la frise d'une [position], entre parenthèses ; rien si la scène
@@ -94,7 +95,7 @@ class SceneBox extends StatelessWidget {
           (baseLines..moveNext()).current,
     ];
     final Widget column = Column(spacing: 10, children: [...lines.nonNulls]);
-    return isFramed ? MenuFrame(padding: _padding, child: column) : column;
+    return isFramed ? OrnateFrame(child: column) : column;
   }
 
   /// Une ligne personnalisée (null : vide). Un clic sur une photo la montre
@@ -338,8 +339,7 @@ class SceneBoxEditor extends StatelessWidget {
     // Les lignes de base, prises une par une à leur tour
     final List<Widget> baseLines = _buildBaseLines(context);
     int base = 0;
-    return MenuFrame(
-      padding: _padding,
+    return OrnateFrame(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

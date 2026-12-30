@@ -33,9 +33,15 @@ class AppStorage {
     backgrounds, photos, banners, ratings, noteImages, maps,
   ];
 
+  /// Dossier à utiliser à la place de celui du système (null = aucun).
+  static Directory? _otherRoot;
+
+  /// Utilise le dossier [dir] jusqu'à la fermeture de l'appli (voir DataMove).
+  static void useFolder(Directory dir) => _otherRoot = dir;
+
   /// Dossier racine de l'appli (créé si besoin).
   static Future<Directory> root() async {
-    final Directory dir = await getApplicationSupportDirectory();
+    final Directory dir = _otherRoot ?? await getApplicationSupportDirectory();
     await dir.create(recursive: true);
     return dir;
   }

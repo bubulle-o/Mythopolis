@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/ornate_title.dart';
 import 'package:mythopolis/screens/widgets/image_not_found.dart';
@@ -18,6 +19,8 @@ import 'package:mythopolis/screens/widgets/object_menu.dart';
 import 'package:mythopolis/screens/widgets/pin_widgets.dart';
 import 'package:mythopolis/services/last_modified.dart';
 import 'package:mythopolis/services/map_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -30,14 +33,16 @@ import 'package:mythopolis/services/map_service.dart';
 /// Dans les deux modes, zoom et déplacement comme pour les fiches :
 /// Ctrl + molette = zoom vers la souris, molette = défilement vertical,
 /// Maj + molette = défilement horizontal, clic molette maintenu = déplacer
-/// la vue, barre de zoom en bas. Le clic gauche ne déplace jamais la carte.
+/// la vue, barre de zoom en bas. En plus, sur une carte zoomée : glisser
+/// avec le clic gauche (à côté des pins) déplace la vue.
 /// Les pins gardent la même taille à l'écran quel que soit le zoom et
 /// restent collés à leur endroit de la carte.
 ///
 /// - édition : « Ajouter un pin » puis clic sur la carte ; glisser un pin
 ///   le déplace ; clic sur un pin = Modifier le texte / Apparence /
 ///   Supprimer ; on peut aussi changer l'image de la carte.
-/// - lecture : survol d'un pin = son nom ; clic = bulle avec son texte.
+/// - lecture : survol d'un pin = son nom ; clic = bulle avec son texte ;
+///   clic droit = le même menu qu'en édition.
 ///
 /// Les pins sont gérés ici directement avec MapService (ils ne servent
 /// qu'à cet écran).
@@ -138,8 +143,11 @@ class _MapScreenState extends State<MapScreen> {
   Size _viewportSize = Size.zero;
   double _fitScale = 1;
 
-  // Vrai pendant un déplacement de la vue au clic molette
+  // Vrai pendant un déplacement de la vue (clic gauche ou clic molette)
   bool _isPanningView = false;
+
+  /// Peut-on déplacer la vue ? Non à 100 % : la carte est entière.
+  bool get _canPan => _zoom > _minZoom;
 
   /// Échelle réelle : pixels écran par pixel de l'image.
   double get _scale => _fitScale * _zoom;
@@ -178,7 +186,7 @@ class _MapScreenState extends State<MapScreen> {
     setState(() => _pan = _clampPan(_pan + delta));
   }
 
-  /// Fin du déplacement de la vue au clic molette.
+  /// Fin du déplacement de la vue.
   void _stopPanningView() {
     if (_isPanningView) setState(() => _isPanningView = false);
   }
@@ -256,8 +264,25 @@ class _MapScreenState extends State<MapScreen> {
   //                     BUILD                        //
   //////////////////////////////////////////////////////
 
+  /// Lecture ↔ édition (bouton ou Ctrl+E).
+  void _toggleEditing() => setState(() {
+        _isEditing = !_isEditing;
+        _addingPin = false;
+        _openPinId = null;
+      });
+
   @override
   Widget build(BuildContext context) {
+    return AppShortcuts(
+      onToggleEdit: _isLocked ? null : _toggleEditing,
+      child: _buildScreen(),
+    );
+  }
+
+  /// Carte du tutoriel : lecture seule, sans crayon.
+  bool get _isLocked => isTutorialId(widget.map.id);
+
+  Widget _buildScreen() {
     return Scaffold(
       appBar: AppBar(
         leading: const QuietBackButton(), // retour sans infobulle
@@ -278,15 +303,12 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ],
           // Bascule lecture ↔ édition
-          IconButton(
-            icon: Icon(_isEditing ? Icons.remove_red_eye_rounded : Icons.edit),
-            tooltip: _isEditing ? 'Lecture' : 'Modifier',
-            onPressed: () => setState(() {
-              _isEditing = !_isEditing;
-              _addingPin = false;
-              _openPinId = null;
-            }),
-          ),
+          if (!_isLocked)
+            IconButton(
+              icon: Icon(_isEditing ? Icons.remove_red_eye_rounded : Icons.edit),
+              tooltip: _isEditing ? 'Lecture (Ctrl+E)' : 'Modifier (Ctrl+E)',
+              onPressed: _toggleEditing,
+            ),
         ],
         bottom: _busy
             ? const PreferredSize(
@@ -318,51 +340,61 @@ class _MapScreenState extends State<MapScreen> {
               }
             },
             onPointerMove: (event) {
-              if (_isPanningView) _panView(event.delta);
+              // (Clic molette seulement : le clic gauche est géré par le
+              // GestureDetector de la carte, plus bas)
+              if (_isPanningView && event.buttons & kMiddleMouseButton != 0) {
+                _panView(event.delta);
+              }
             },
             onPointerUp: (_) => _stopPanningView(),
             onPointerCancel: (_) => _stopPanningView(),
-            child: MouseRegion(
-              cursor: _isPanningView
-                  ? SystemMouseCursors.grabbing
-                  : (_addingPin ? SystemMouseCursors.precise : MouseCursor.defer),
-              child: ClipRect(
-                child: Stack(
-                  key: _pinLayerKey,
-                  children: [
-                    // ── La carte, à l'échelle et à la position actuelles ──
-                    Positioned(
-                      left: _pan.dx,
-                      top: _pan.dy,
-                      width: _imageWidth * _scale,
-                      height: _imageHeight * _scale,
-                      child: Image.file(
-                        File(_map.imagePath),
-                        fit: BoxFit.fill,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.medium,
-                        // Image de la carte introuvable : image « introuvable »
-                        // à la place (les pins restent utilisables)
-                        errorBuilder: imageNotFoundBuilder,
-                      ),
+            child: ClipRect(
+              child: Stack(
+                key: _pinLayerKey,
+                children: [
+                  // ── La carte, à l'échelle et à la position actuelles ──
+                  Positioned(
+                    left: _pan.dx,
+                    top: _pan.dy,
+                    width: _imageWidth * _scale,
+                    height: _imageHeight * _scale,
+                    child: Image.file(
+                      File(_map.imagePath),
+                      fit: BoxFit.fill,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.medium,
+                      // Image de la carte introuvable : image « introuvable »
+                      // à la place (les pins restent utilisables)
+                      errorBuilder: imageNotFoundBuilder,
                     ),
+                  ),
 
-                    // ── Clics sur la carte (toute la zone, sous les pins) ──
-                    Positioned.fill(
+                  // ── Clics sur la carte (toute la zone, sous les pins) ──
+                  // Un clic : voir _onMapTap ; glisser : déplace la vue. Un
+                  // pin est au-dessus : le glisser ne déplace que lui.
+                  Positioned.fill(
+                    child: MouseRegion(
+                      cursor: _mapCursor,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTapUp: (details) => _onMapTap(details.localPosition),
+                        onPanStart: (_) {
+                          if (_canPan) setState(() => _isPanningView = true);
+                        },
+                        onPanUpdate: (details) => _panView(details.delta),
+                        onPanEnd: (_) => _stopPanningView(),
+                        onPanCancel: _stopPanningView,
                       ),
                     ),
+                  ),
 
-                    // ── Pins (taille fixe) et bulle ──
-                    for (final MapPin pin in _pins) _buildPin(pin),
-                    if (!_isEditing && _openPinId != null) ?_buildBubble(viewport),
+                  // ── Pins (taille fixe) et bulle ──
+                  for (final MapPin pin in _pins) _buildPin(pin),
+                  if (!_isEditing && _openPinId != null) ?_buildBubble(viewport),
 
-                    // ── Consigne du mode « Ajouter un pin » ──
-                    if (_addingPin) _buildAddingHint(),
-                  ],
-                ),
+                  // ── Consigne du mode « Ajouter un pin » ──
+                  if (_addingPin) _buildAddingHint(),
+                ],
               ),
             ),
           );
@@ -370,6 +402,17 @@ class _MapScreenState extends State<MapScreen> {
       ),
       bottomNavigationBar: _buildZoomBar(),
     );
+  }
+
+  /// La souris au-dessus de la carte (les pins ont la leur) : quatre flèches
+  /// pendant qu'on déplace la vue, croix pour poser un pin, quatre flèches
+  /// aussi si la carte est zoomée (on peut la glisser), flèche normale sinon.
+  /// (Pas de main ouverte / fermée : grab et grabbing n'existent pas sous
+  /// Windows, la souris y garderait sa flèche normale.)
+  MouseCursor get _mapCursor {
+    if (_isPanningView) return SystemMouseCursors.move;
+    if (_addingPin) return SystemMouseCursors.precise;
+    return _canPan ? SystemMouseCursors.move : MouseCursor.defer;
   }
 
   /// Un pin : son point désigné (milieu du bas de l'icône, ou son centre
@@ -386,6 +429,9 @@ class _MapScreenState extends State<MapScreen> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (_) => _isEditing ? _showPinMenu(pin) : _toggleBubble(pin),
+            // Clic droit = le menu, en lecture aussi (pas sur la carte du
+            // tutoriel : elle ne se modifie pas)
+            onSecondaryTapUp: _isLocked ? null : (_) => _showPinMenu(pin),
             // Glisser = déplacer (édition seulement)
             onPanStart: _isEditing ? (details) => _startDragPin(pin, details.globalPosition) : null,
             onPanUpdate: _isEditing ? (details) => _dragPin(pin, details.globalPosition) : null,
@@ -564,10 +610,13 @@ class _MapScreenState extends State<MapScreen> {
     setState(() => _openPinId = _openPinId == pin.id ? null : pin.id);
   }
 
-  /// Édition : menu d'un pin, le MÊME que le clic droit sur un dossier
-  /// (voir object_menu.dart) : l'écran s'assombrit sauf le pin, et le
-  /// menu (bord doré, fond sombre) s'ouvre à côté du pin.
+  /// Menu d'un pin (clic droit, ou clic gauche en édition), le MÊME que le
+  /// clic droit sur un dossier (voir object_menu.dart) : l'écran s'assombrit
+  /// sauf le pin, et le menu (bord doré, fond sombre) s'ouvre à côté du pin.
   void _showPinMenu(MapPin pin) {
+    // Lecture : la bulle ouverte se ferme, seul le menu reste
+    if (_openPinId != null) setState(() => _openPinId = null);
+
     // Où est le pin à l'écran : sa place dans le calque des pins
     // (voir _buildPin), convertie en coordonnées de l'écran
     final RenderObject? layer = _pinLayerKey.currentContext?.findRenderObject();
@@ -645,10 +694,6 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  /// Affiche une erreur en bas de l'écran (sans "Exception: ").
-  void _showError(Object error) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
-    );
-  }
+  /// Affiche une erreur en bas de l'écran.
+  void _showError(Object error) => showErrorMessage(context, error);
 }

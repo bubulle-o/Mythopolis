@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:mythopolis/models/map_model.dart';
 import 'package:mythopolis/services/user_graphism.dart';
 
 
@@ -10,8 +11,9 @@ import 'package:mythopolis/services/user_graphism.dart';
 
 /// Les types d'objets qui ont une icône.
 /// (dictionary : encrier + plume, un seul design, la plume coloriable ;
-/// map : icône Flutter (boussole), une seule couleur, pas de design ;
-/// calendar : icône Flutter (calendrier), comme les cartes ;
+/// map : le pied d'un globe terrestre + un globe, voir IconCatalog ;
+/// calendar : une bande coloriable (calendar_up.png) derrière le calendrier
+/// (calendar.png, jamais colorié), pas de design ;
 /// timeline : les frises, une image (frise.png), une seule couleur ;
 /// scene : les scènes, pareil (scene.png) ;
 /// rubric : rouleau + ruban + sceau, voir IconCatalog ;
@@ -41,8 +43,8 @@ enum RubricDesignType {
 /// images, rien d'autre.
 ///
 /// Où sont les images :
-/// - lib/graphism/icon_objets/folder/, note/, sheet/, rubric/ (templates : à la
-///   racine de icon_objets/) ;
+/// - lib/graphism/icon_objets/folder/, note/, sheet/, rubric/, map/ (templates :
+///   à la racine de icon_objets/) ;
 /// - lib/graphism/pins/ ;
 /// - les images ajoutées par l'utilisateur, dans le dossier de l'appli
 ///   (voir UserGraphism), avec les MÊMES règles de nom.
@@ -78,11 +80,27 @@ enum RubricDesignType {
 ///   - `rubric_<design>_<n>.png` : icône COMPLÈTE, sans rouleau, ruban ni
 ///     sceau. Le nom du design ne peut pas être ribbon, scroll, ni
 ///     commencer par « sceau ».
-/// - cartes : pas d'image, une icône Flutter (boussole), une couleur.
+/// - cartes : comme les dossiers, mais le fond est TOUJOURS map_default.png
+///   (le pied), sans « d » à écrire :
+///   - `map_<design>_<n>.png` à partir de 2 : un globe posé sur le pied ;
+///     ex. map_mars_2.png → map_default + map_mars_2 ;
+///   - `map_<design>_<n>.png` à partir de 1 : icône complète, sans le pied ;
+///   - un « x » APRÈS le numéro (map_mars_2x.png, ou map_mars_1x.png +
+///     map_mars_2.png) : le pied, puis un FOND qui peut être rendu
+///     transparent (menu des couleurs), puis le dessin. Le fond est la
+///     couche 1 du design, sinon map_fond.png. Le pied, lui, n'est jamais
+///     transparent. Les globes de l'utilisateur ont toujours ce fond, sans
+///     « x » à écrire.
+///   map_fond.png n'est pas un design : c'est ce fond commun, et la forme
+///   (et la place) du globe, pour découper les images en rond.
+/// - pins : le « x » existe aussi (la couche 1 peut être transparente). Et
+///   `pin_<icône globale>_1x.png` (ex. pin_potion_1x.png) n'est pas un
+///   design : c'est un fond mis sous cette icône globale, pour les pins
+///   seulement.
 /// - templates : template_back.png + template_canva.png, un seul design.
 /// - dictionnaires : dictionary_ink.png (encrier, jamais colorié) +
 ///   dictionary_quill.png (plume, devant, coloriable), un seul design.
-///   Ces deux images sont rognées au plus près (359 × 644 px, pas
+///   Ces deux images sont rognées au plus près (390 × 670 px, pas
 ///   carrées) pour prendre moins de place.
 ///
 /// Couche NON coloriable (dessinée avec ses propres couleurs, pas de rond
@@ -96,12 +114,12 @@ enum RubricDesignType {
 /// nom (ex. « global:potion ») :
 /// - des rubriques : dans le rond du sceau par défaut ;
 /// - des templates de rubrique : dans le rond gris du timbre ;
-/// - des pins : l'icône seule.
+/// - des pins : l'icône seule, ou sur son fond (voir plus haut).
 class IconCatalog {
   IconCatalog._();
 
   /// Dossier des images : un sous-dossier par objet (folder/, note/,
-  /// sheet/, rubric/) ; les images des templates sont directement dedans.
+  /// sheet/, rubric/, map/) ; les images des templates sont directement dedans.
   static const String folder = 'lib/graphism/icon_objets';
 
   /// Dossier des images des pins.
@@ -114,6 +132,10 @@ class IconCatalog {
   /// Le sceau par défaut des rubriques (son rond gris accueille les motifs
   /// ronds, voir graphism_manager).
   static const String rubricDefaultSeal = '$folder/rubric/rubric_sceau_default.png';
+
+  /// Le rond du globe des cartes, à sa place sur le pied : il sert à découper
+  /// les images (voir graphism_manager) et de fond commun aux globes.
+  static const String mapGlobeShape = '$folder/map/map_fond.png';
 
   /// Dossier des icônes globales (voir la doc de la classe).
   static const String globalFolder = '$folder/global';
@@ -135,6 +157,10 @@ class IconCatalog {
   /// Les designs dont au moins une image vient de l'utilisateur.
   static final Map<ObjectKind, Set<String>> _userDesigns = {};
 
+  /// Le fond qui peut être transparent, pour les designs qui en ont un
+  /// (cartes et pins, « x » dans le nom) : design → image de ce fond.
+  static final Map<ObjectKind, Map<String, String>> _transparentBacks = {};
+
   /// La sorte de chaque design de rubrique (absent = sceau simple).
   static final Map<String, RubricDesignType> _rubricTypes = {};
 
@@ -151,20 +177,11 @@ class IconCatalog {
             !path.startsWith('$globalFolder/') && // (à part, plus bas)
             path.endsWith('.png'))
           _decode(path.substring(path.lastIndexOf('/') + 1, path.length - 4)): path,
-      // Images de l'utilisateur (folder/, note/, sheet/, rubric/, pin/ de
-      // son dossier)
-      for (final String kind in ['folder', 'note', 'sheet', 'rubric', 'pin'])
+      // Images de l'utilisateur (folder/, note/, sheet/, rubric/, map/, pin/
+      // de son dossier)
+      for (final String kind in ['folder', 'note', 'sheet', 'rubric', 'map', 'pin'])
         ...await _userFiles(kind),
     };
-
-    _designs[ObjectKind.folder] = _layeredDesigns('folder', files).designs;
-    _designs[ObjectKind.note] = _completedDesigns('note', files);
-    _designs[ObjectKind.sheet] = _completedDesigns('sheet', files);
-    _designs[ObjectKind.pin] = _layeredDesigns('pin', files).designs;
-    _designs[ObjectKind.rubric] = _rubricDesigns(files);
-    // Template de rubrique : le timbre
-    const List<IconLayer> stamp = [(path: rubricTemplateStamp, colorable: true)];
-    _designs[ObjectKind.rubricTemplate] = {'default': stamp};
 
     // Icônes globales : « global:potion » → son image
     _globalIcons.clear();
@@ -173,6 +190,24 @@ class IconCatalog {
       final String name = _decode(path.substring(path.lastIndexOf('/') + 1, path.length - 4));
       _globalIcons['$globalPrefix$name'] = path;
     }
+    // Leurs fonds pour les pins, sortis de la liste : ce ne sont pas des
+    // designs (à faire avant de chercher les designs de pins)
+    final Map<String, String> pinBacks = _takePinBackgrounds(files);
+
+    _designs[ObjectKind.folder] = _layeredDesigns('folder', files).designs;
+    _designs[ObjectKind.note] = _completedDesigns('note', files);
+    _designs[ObjectKind.sheet] = _completedDesigns('sheet', files);
+    final pins = _layeredDesigns('pin', files);
+    _designs[ObjectKind.pin] = pins.designs;
+    _transparentBacks[ObjectKind.pin] = pins.transparentBacks;
+    // Cartes : un design sans couche 1 est toujours posé sur le pied
+    final maps = _layeredDesigns('map', files, onStand: true);
+    _designs[ObjectKind.map] = maps.designs;
+    _transparentBacks[ObjectKind.map] = maps.transparentBacks;
+    _designs[ObjectKind.rubric] = _rubricDesigns(files);
+    // Template de rubrique : le timbre
+    const List<IconLayer> stamp = [(path: rubricTemplateStamp, colorable: true)];
+    _designs[ObjectKind.rubricTemplate] = {'default': stamp};
     // Chacune est un design de plus. Rubriques et templates : seulement
     // les couches du DESSOUS (sceau par défaut, timbre) ; l'icône est
     // posée dans leur rond au dessin (voir ObjectIcon).
@@ -180,7 +215,13 @@ class IconCatalog {
     for (final MapEntry<String, String> icon in _globalIcons.entries) {
       _designs[ObjectKind.rubricTemplate]![icon.key] = stamp;
       if (defaultSeal != null) _designs[ObjectKind.rubric]![icon.key] = defaultSeal;
-      _designs[ObjectKind.pin]![icon.key] = [(path: icon.value, colorable: true)];
+      // Pins : l'icône, sur son fond si elle en a un
+      final String? pinBack = pinBacks[icon.key];
+      _designs[ObjectKind.pin]![icon.key] = [
+        if (pinBack != null) (path: pinBack, colorable: true),
+        (path: icon.value, colorable: true),
+      ];
+      if (pinBack != null) _transparentBacks[ObjectKind.pin]![icon.key] = pinBack;
     }
 
     // Designs de l'utilisateur : ceux qui ont une image hors de lib/
@@ -189,6 +230,7 @@ class IconCatalog {
       ObjectKind.note,
       ObjectKind.sheet,
       ObjectKind.rubric,
+      ObjectKind.map,
       ObjectKind.pin,
     ]) {
       _userDesigns[kind] = {
@@ -196,6 +238,17 @@ class IconCatalog {
           if (design.value.any((layer) => UserGraphism.isUserFile(layer.path))) design.key,
       };
     }
+  }
+
+  /// Les fonds des icônes globales pour les pins (ex. `pin_potion_1x`), par
+  /// design (« global:potion »). Ils sont RETIRÉS de [files].
+  static Map<String, String> _takePinBackgrounds(Map<String, String> files) {
+    final Map<String, String> backs = {};
+    for (final String design in _globalIcons.keys) {
+      final String? path = files.remove('pin_${design.substring(globalPrefix.length)}_1x');
+      if (path != null) backs[design] = path;
+    }
+    return backs;
   }
 
   /// Images .png du dossier [kind] de l'utilisateur : nom → chemin.
@@ -214,9 +267,11 @@ class IconCatalog {
     return files;
   }
 
-  /// Designs en couches (dossiers, pins) : regroupe les
+  /// Designs en couches (dossiers, cartes, pins) : regroupe les
   /// images `<prefix>_<design>_<n>` par design, triées par numéro de
-  /// couche. Retourne aussi les designs posés sur le « default » (« d »).
+  /// couche. Retourne aussi, pour les designs qui ont un « x » après un
+  /// numéro, l'image du fond qui peut être transparent (toujours
+  /// coloriable : c'est son rond de couleur qui le rend transparent).
   ///
   /// Couche 1 (le fond) d'un design qui n'a pas la sienne :
   /// - un « d » devant le numéro (`_d2`) → le fond est l'image du design
@@ -225,15 +280,20 @@ class IconCatalog {
   /// Un « # » devant le numéro (`_#2`, `_d#2`) : couche non coloriable.
   /// `<prefix>_default` tout seul (sans numéro) est le design « default »,
   /// d'une seule couche.
-  static ({Map<String, List<IconLayer>> designs, Set<String> onDefault}) _layeredDesigns(
-      String prefix, Map<String, String> files) {
+  /// [onStand] (cartes) : `<prefix>_default` est le PIED, mis sous tous les
+  /// designs sans couche 1 (même sans « d ») et sous tous ceux qui ont un
+  /// « x » ; le fond commun (map_fond) ne sert qu'à ceux-ci.
+  static ({Map<String, List<IconLayer>> designs, Map<String, String> transparentBacks})
+      _layeredDesigns(String prefix, Map<String, String> files, {bool onStand = false}) {
     // « folder_rayures_2 » → design « rayures », couche 2 ;
     // « folder_étincelles_d#2 » → design « étincelles », couche 2, fond =
     // default, non coloriable. Les marques « d » et « # » se mettent dans
     // n'importe quel ordre. (.+ accepte un design contenant des « _ ».)
-    final RegExp pattern = RegExp('^${prefix}_(.+)_([d#]*)(\\d+)\$');
+    // « map_mars_2x » → design « mars », couche 2, fond transparent possible.
+    final RegExp pattern = RegExp('^${prefix}_(.+)_([d#]*)(\\d+)(x?)\$');
     final Map<String, Map<int, IconLayer>> layersByDesign = {};
     final Set<String> onDefault = {}; // designs posés sur le « default »
+    final Set<String> withX = {}; // designs dont le fond peut être transparent
     for (final MapEntry<String, String> file in files.entries) {
       final RegExpMatch? match = pattern.firstMatch(file.key);
       if (match == null) continue;
@@ -242,6 +302,16 @@ class IconCatalog {
       layersByDesign.putIfAbsent(design, () => {})[int.parse(match.group(3)!)] =
           (path: file.value, colorable: !marks.contains('#'));
       if (marks.contains('d')) onDefault.add(design);
+      if (match.group(4)!.isNotEmpty) withX.add(design);
+    }
+    // Globes créés par l'utilisateur (sans couche 1) : comme avec un « x »
+    if (onStand) {
+      for (final MapEntry<String, Map<int, IconLayer>> entry in layersByDesign.entries) {
+        if (!entry.value.containsKey(1) &&
+            entry.value.values.any((layer) => UserGraphism.isUserFile(layer.path))) {
+          withX.add(entry.key);
+        }
+      }
     }
 
     // Les deux fonds possibles (null = image absente), coloriables
@@ -254,15 +324,36 @@ class IconCatalog {
       // Le design par défaut : son image seule
       if (defaultBack != null && !layersByDesign.containsKey('default'))
         'default': [defaultBack],
-      for (final MapEntry<String, Map<int, IconLayer>> entry in layersByDesign.entries)
-        entry.key: [
-          // Pas de couche 1 propre au design → l'un des deux fonds
-          if (!entry.value.containsKey(1))
-            ?(onDefault.contains(entry.key) ? defaultBack : commonBack),
-          for (final int n in entry.value.keys.toList()..sort()) entry.value[n]!,
-        ],
     };
-    return (designs: designs, onDefault: onDefault);
+    final Map<String, String> transparentBacks = {};
+    for (final MapEntry<String, Map<int, IconLayer>> entry in layersByDesign.entries) {
+      final String design = entry.key;
+      final bool hasX = withX.contains(design);
+      final IconLayer? own = entry.value[1]; // la couche 1 du design
+
+      // Le fond : la couche 1 du design, sinon l'un des fonds communs
+      IconLayer? background = own;
+      if (background == null) {
+        if (onStand) {
+          background = hasX ? commonBack : null; // (le pied : plus bas)
+        } else {
+          background = onDefault.contains(design) ? defaultBack : commonBack;
+        }
+      }
+      if (hasX && background != null) {
+        background = (path: background.path, colorable: true);
+        transparentBacks[design] = background.path;
+      }
+
+      designs[design] = [
+        // Cartes : le pied, sauf sous une icône complète (couche 1 sans « x »)
+        if (onStand && (hasX || own == null)) ?defaultBack,
+        ?background,
+        for (final int n in entry.value.keys.toList()..sort())
+          if (n != 1) entry.value[n]!,
+      ];
+    }
+    return (designs: designs, transparentBacks: transparentBacks);
   }
 
   /// Designs « complétés par le default » des fiches et des notes
@@ -400,11 +491,10 @@ class IconCatalog {
   //////////////////////////////////////////////////////
 
   /// Le type a-t-il plusieurs designs possibles ? (Pas les templates, les
-  /// dictionnaires, les cartes, les calendriers, les frises ni les scènes.)
+  /// dictionnaires, les calendriers, les frises ni les scènes.)
   static bool hasDesigns(ObjectKind kind) =>
       kind != ObjectKind.sheetTemplate &&
       kind != ObjectKind.dictionary &&
-      kind != ObjectKind.map &&
       kind != ObjectKind.calendar &&
       kind != ObjectKind.timeline &&
       kind != ObjectKind.scene;
@@ -412,8 +502,18 @@ class IconCatalog {
   /// Noms des designs d'un type : « default » d'abord, puis les autres par
   /// ordre alphabétique, puis les icônes globales. (Vide pour les
   /// templates de fiche.)
+  /// Cartes : le globe des nouvelles cartes d'abord ; le pied seul n'est
+  /// pas dans la liste (on ne peut plus le choisir), mais [layers] sait
+  /// toujours le dessiner, pour les anciennes cartes.
   static List<String> designs(ObjectKind kind) {
     final List<String> list = (_designs[kind]?.keys.toList() ?? [])..sort();
+    if (kind == ObjectKind.map) {
+      const String first = MapModel.defaultIconDesign;
+      return [
+        if (list.contains(first)) first,
+        ...list.where((design) => design != first && design != MapModel.standOnlyDesign),
+      ];
+    }
     return [
       if (list.contains('default')) 'default',
       ...list.where((design) => design != 'default' && !_globalIcons.containsKey(design)),
@@ -454,10 +554,10 @@ class IconCatalog {
       _designs[kind]?.containsKey(design) ?? false;
 
   /// Nombre de couleurs à choisir pour un design : une par couche
-  /// COLORIABLE (dossiers, fiches, pins, rubriques complètes) ; autres
-  /// rubriques : le rouleau + le ruban + les couches coloriables du
+  /// COLORIABLE (dossiers, fiches, cartes, pins, rubriques complètes) ;
+  /// autres rubriques : le rouleau + le ruban + les couches coloriables du
   /// sceau ; une pour les templates (le canva), les dictionnaires (la
-  /// plume), les cartes (la boussole) et les calendriers (leur icône) :
+  /// plume) et les calendriers (leur icône) :
   /// tous les types sans designs.
   static int colorCount(ObjectKind kind, String design) {
     if (!hasDesigns(kind)) return 1;
@@ -466,6 +566,23 @@ class IconCatalog {
       return 2 + colorableLayers; // rouleau, ruban, puis le sceau
     }
     return colorableLayers;
+  }
+
+  /// La couleur numéro [index] du design est-elle celle d'un fond qui peut
+  /// être transparent ? (Cartes et pins, « x » dans le nom.)
+  static bool canBeTransparent(ObjectKind kind, String design, int index) {
+    final String? background = _transparentBacks[kind]?[design];
+    if (background == null) return false;
+    // Les couleurs suivent l'ordre des couches coloriables
+    final List<IconLayer> colorable =
+        layers(kind, design).where((layer) => layer.colorable).toList();
+    return index < colorable.length && colorable[index].path == background;
+  }
+
+  /// Le design de carte a-t-il le pied ? (Tous sauf les icônes complètes.)
+  static bool hasMapStand(String design) {
+    final String? stand = layers(ObjectKind.map, MapModel.standOnlyDesign).firstOrNull?.path;
+    return layers(ObjectKind.map, design).firstOrNull?.path == stand;
   }
 
   /// Le design de rubrique a-t-il le rouleau et le ruban ? (Tous sauf les

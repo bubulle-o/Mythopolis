@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
@@ -17,17 +18,20 @@ import 'package:mythopolis/models/rubric_line.dart';
 import 'package:mythopolis/models/rubric_row.dart';
 import 'package:mythopolis/models/rubric_tab.dart';
 import 'package:mythopolis/models/rubric_template.dart';
-import 'package:mythopolis/screens/calendar_screen.dart';
 import 'package:mythopolis/screens/modify_rubric_template_screen.dart';
+import 'package:mythopolis/screens/widgets/app_shortcuts.dart';
 import 'package:mythopolis/screens/widgets/background_crop_dialog.dart';
 import 'package:mythopolis/screens/widgets/band_background.dart';
 import 'package:mythopolis/screens/widgets/calendar_date_dialog.dart';
+import 'package:mythopolis/screens/widgets/confirm_delete_dialog.dart';
 import 'package:mythopolis/screens/widgets/empty_photo_shape.dart';
 import 'package:mythopolis/screens/widgets/image_not_found.dart';
+import 'package:mythopolis/screens/widgets/photo_in_shape.dart';
 import 'package:mythopolis/screens/widgets/quill_toolbar_editor.dart';
 import 'package:mythopolis/screens/widgets/rubric_card_layout.dart';
 import 'package:mythopolis/screens/widgets/rubric_gauge_bar.dart';
 import 'package:mythopolis/screens/widgets/rubric_look.dart';
+import 'package:mythopolis/screens/widgets/save_before_leaving.dart';
 import 'package:mythopolis/services/calendar_link_service.dart';
 import 'package:mythopolis/services/calendar_service.dart';
 import 'package:mythopolis/services/last_modified.dart';
@@ -41,6 +45,8 @@ import 'package:mythopolis/utils/quill_clipboard.dart';
 import 'package:mythopolis/utils/shape_catalog.dart';
 import 'package:mythopolis/utils/text_textures.dart';
 import 'package:mythopolis/utils/theme_assets.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/tutorial_ids.dart';
 
 
 //////////////////////////////////////////////////////
@@ -98,6 +104,8 @@ class _RubricScreenState extends State<RubricScreen> {
 
   // ── État de l'écran ──
   late bool _editMode = widget.startInEditMode;
+  // Rubrique du tutoriel : lecture seule, sans crayon
+  bool get _isLocked => isTutorialId(widget.rubric.id);
   final Set<String> _collapsed = {}; // catégories repliées
   // Onglet affiché (null = le premier ; voir _buildContent). À
   // l'ouverture : toujours le premier.
@@ -115,6 +123,17 @@ class _RubricScreenState extends State<RubricScreen> {
   final Map<String, FocusNode> _focus = {};
   // Enregistrements en attente (un minuteur par champ)
   final Map<String, Timer> _pendingSaves = {};
+  // Cases dont la dernière valeur n'a pas pu être enregistrée (leurs clés) :
+  // _saveAll les réessaie
+  final Set<String> _failedSaves = {};
+  // La dernière écriture demandée : elles se font l'une après l'autre, donc
+  // attendre celle-ci, c'est les attendre toutes
+  Future<void> _lastWrite = Future.value();
+  // Fermeture de l'appli (croix) : enregistre d'abord ce qui est en attente
+  late final AppLifecycleListener _exitListener;
+  // true pendant qu'on quitte l'écran (un double clic sur « retour » ne
+  // doit pas fermer aussi l'écran d'en dessous)
+  bool _leaving = false;
   // Champs photo dont la photo est en cours de traitement
   final Set<String> _processingPhotos = {};
   // Jauge dont on tape x en ce moment (null = aucune), et sa case
@@ -142,6 +161,13 @@ class _RubricScreenState extends State<RubricScreen> {
     _gaugeFocus.addListener(() {
       if (!_gaugeFocus.hasFocus) _commitGaugeTyping();
     });
+    // Fermeture de l'appli : enregistrer d'abord (en cas d'échec, « Rester »
+    // la laisse ouverte)
+    _exitListener = AppLifecycleListener(
+      onExitRequested: () async => await saveBeforeLeaving(context, _saveAll)
+          ? AppExitResponse.exit
+          : AppExitResponse.cancel,
+    );
     _load();
   }
 
@@ -286,11 +312,11 @@ class _RubricScreenState extends State<RubricScreen> {
         _numbers[key] = TextEditingController(text: _plainTextOf(value));
       } else {
         if (_quill.containsKey(key)) continue;
-        final QuillController controller = QuillController(
+        // Copier-coller sous Windows, sans les images (voir quill_clipboard.dart)
+        final QuillController controller = TextOnlyQuillController(
           document: _documentOf(value),
           selection: const TextSelection.collapsed(offset: 0),
           readOnly: !_editMode,
-          config: appQuillControllerConfig, // copier-coller sous Windows
         );
         _quill[key] = controller;
         // Chaque changement du texte → enregistrement un peu plus tard
@@ -310,6 +336,7 @@ class _RubricScreenState extends State<RubricScreen> {
 
   @override
   void dispose() {
+    _exitListener.dispose();
     // Enregistre tout de suite ce qui était encore en attente
     for (final MapEntry<String, Timer> pending in _pendingSaves.entries.toList()) {
       pending.value.cancel();
@@ -430,21 +457,40 @@ class _RubricScreenState extends State<RubricScreen> {
     } else {
       _rubric.values[key] = value;
     }
-    try {
-      await _service.setValue(_rubric.id, field.id, value, rowId: rowId);
-    } catch (e) {
-      if (mounted) _showError(e);
-    }
+    await _writeValue(field, value, rowId);
   }
 
-  /// Enregistre tout ce qui est en attente (avant de changer de mode ou
-  /// d'ouvrir la template).
-  Future<void> _flushSaves() async {
-    for (final String key in _pendingSaves.keys.toList()) {
-      _pendingSaves[key]?.cancel();
+  /// Écrit [value] dans la base, après les écritures déjà demandées. En cas
+  /// d'erreur : un message, et la case est retenue dans [_failedSaves].
+  Future<void> _writeValue(RubricField field, String? value, String? rowId) {
+    final String key = _key(field, rowId);
+    return _lastWrite = _lastWrite.then((_) async {
+      try {
+        await _service.setValue(_rubric.id, field.id, value, rowId: rowId);
+        _failedSaves.remove(key);
+      } catch (e) {
+        _failedSaves.add(key);
+        if (mounted) _showError(e);
+      }
+    });
+  }
+
+  /// Enregistre tout ce qui ne l'est pas encore : la jauge en train d'être
+  /// tapée, les cases en attente, et celles qui ont échoué. Retourne true si
+  /// tout est enregistré (voir saveBeforeLeaving).
+  Future<bool> _saveAll() async {
+    _commitGaugeTyping();
+    for (final String key in {..._pendingSaves.keys, ..._failedSaves}) {
+      _pendingSaves.remove(key)?.cancel();
       final slot = _slotOf(key);
-      if (slot != null) await _saveNow(slot.$1, slot.$2);
+      if (slot == null) {
+        _failedSaves.remove(key); // le champ n'existe plus
+      } else {
+        _saveNow(slot.$1, slot.$2); // (attendu juste en dessous)
+      }
     }
+    await _lastWrite;
+    return _failedSaves.isEmpty;
   }
 
 
@@ -466,17 +512,31 @@ class _RubricScreenState extends State<RubricScreen> {
     }
   }
 
-  /// Poubelle : supprime la ligne [row] et ses valeurs (sans
-  /// confirmation).
+  /// Poubelle : supprime la ligne [row] et ses valeurs. Confirmation
+  /// seulement si une de ses cases est remplie (une jauge jamais touchée
+  /// compte comme vide).
   Future<void> _deleteRow(RubricRow row) async {
+    final bool hasValues = _allSlots
+        .any((slot) => slot.$2 == row.id && _currentValue(slot.$1, slot.$2) != null);
+    if (hasValues) {
+      final bool confirmed = await confirmDelete(
+        context,
+        title: 'Supprimer cette ligne ?',
+        message: "Ce qu'elle contient sera effacé. Cette action est irréversible.",
+      );
+      if (!confirmed || !mounted) return;
+    }
+
     // Ses enregistrements en attente sont annulés (sinon ils
     // réécriraient des valeurs dans une ligne supprimée)
     final String suffix = '@${row.id}';
     for (final String key in _pendingSaves.keys.where((k) => k.endsWith(suffix)).toList()) {
       _pendingSaves.remove(key)?.cancel();
     }
+    await _lastWrite; // une écriture en cours se termine avant
     try {
       await _service.deleteRow(row);
+      _failedSaves.removeWhere((key) => key.endsWith(suffix)); // plus rien à réessayer
       if (!mounted) return;
       setState(() {
         _rows[row.gridId]?.removeWhere((r) => r.id == row.id);
@@ -505,10 +565,35 @@ class _RubricScreenState extends State<RubricScreen> {
   //                    ACTIONS                       //
   //////////////////////////////////////////////////////
 
+  /// Retour (édition) : enregistre, puis ferme l'écran.
+  Future<void> _leave() async {
+    if (_leaving) return; // déjà en train de quitter
+    _leaving = true;
+    final bool canLeave = await saveBeforeLeaving(context, _saveAll);
+    if (!mounted) return;
+    if (canLeave) {
+      Navigator.pop(context);
+    } else {
+      _leaving = false; // « Rester »
+    }
+  }
+
+  /// Rouvre la rubrique telle qu'elle est dans la base. Sert après « Quitter
+  /// sans enregistrer » : les cases ne doivent plus montrer ce qui a été
+  /// abandonné.
+  void _reopen({required bool editMode}) {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => RubricScreen(rubric: _rubric, startInEditMode: editMode),
+      ),
+    );
+  }
+
   /// Passe de lecture à édition, ou l'inverse.
   Future<void> _toggleMode() async {
-    await _flushSaves();
-    if (!mounted) return;
+    if (!await saveBeforeLeaving(context, _saveAll) || !mounted) return; // « Rester »
+    if (_failedSaves.isNotEmpty) return _reopen(editMode: !_editMode); // abandonné
     setState(() {
       _editMode = !_editMode;
       for (final QuillController controller in _quill.values) {
@@ -520,7 +605,10 @@ class _RubricScreenState extends State<RubricScreen> {
   /// « Modifier la template » : ouvre son éditeur ; au retour, la
   /// rubrique relit sa structure (nouveaux champs, ordre…).
   Future<void> _openTemplate() async {
-    await _flushSaves();
+    if (!await saveBeforeLeaving(context, _saveAll)) return; // « Rester »
+    // « Quitter sans enregistrer » : ce qui a échoué est abandonné
+    final bool abandoned = _failedSaves.isNotEmpty;
+    _failedSaves.clear();
     try {
       final RubricTemplate template = await RubricTemplateService().loadTemplate(_rubric.templateId);
       if (!mounted) return;
@@ -528,6 +616,8 @@ class _RubricScreenState extends State<RubricScreen> {
         context,
         MaterialPageRoute(builder: (context) => ModifyRubricTemplateScreen(template: template)),
       );
+      if (!mounted) return;
+      if (abandoned) return _reopen(editMode: true);
       await _load();
     } catch (e) {
       if (mounted) _showError(e);
@@ -548,13 +638,24 @@ class _RubricScreenState extends State<RubricScreen> {
   Widget build(BuildContext context) {
     // Le fond est SOUS tout l'écran, barre du haut comprise : la barre est
     // transparente (pas de bande violette), on voit le fond à travers.
-    return Stack(
-      children: [
-        // Fond : le fond classique de l'accueil et des dossiers
-        // (background.jpg du thème), répété vers le bas si besoin
-        const Positioned.fill(child: BandBackground(repeat: true)),
-        _buildScaffold(),
-      ],
+    // PopScope : en édition, le retour passe par _leave, qui enregistre
+    // d'abord (en lecture, il n'y a rien à enregistrer : retour normal).
+    return PopScope(
+      canPop: !_editMode,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _leave();
+      },
+      child: Stack(
+        children: [
+          // Fond : le fond classique de l'accueil et des dossiers
+          // (background.jpg du thème), répété vers le bas si besoin
+          const Positioned.fill(child: BandBackground(repeat: true)),
+          AppShortcuts(
+            onToggleEdit: _isLocked ? null : _toggleMode, // Ctrl+E
+            child: _buildScaffold(),
+          ),
+        ],
+      ),
     );
   }
 
@@ -570,20 +671,22 @@ class _RubricScreenState extends State<RubricScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         actions: [
-          // Édition seulement : raccourci vers la template
-          if (_editMode)
+          // Édition seulement : raccourci vers la template (sauf celle du
+          // tutoriel, qui ne se modifie pas)
+          if (_editMode && !isTutorialId(_rubric.templateId))
             TextButton.icon(
               onPressed: _openTemplate,
               icon: const Icon(Icons.edit_note),
               label: const Text('Modifier la template'),
             ),
           // Changer de mode
-          IconButton(
-            // En édition : l'œil, comme dans les notes (même icône, même nom)
-            tooltip: _editMode ? 'Mode lecture' : 'Éditer',
-            icon: Icon(_editMode ? Icons.remove_red_eye_rounded : Icons.edit),
-            onPressed: _toggleMode,
-          ),
+          if (!_isLocked)
+            IconButton(
+              // En édition : l'œil, comme dans les notes (même icône, même nom)
+              tooltip: _editMode ? 'Mode lecture (Ctrl+E)' : 'Éditer (Ctrl+E)',
+              icon: Icon(_editMode ? Icons.remove_red_eye_rounded : Icons.edit),
+              onPressed: _toggleMode,
+            ),
           const SizedBox(width: 8),
         ],
       ),
@@ -879,7 +982,7 @@ class _RubricScreenState extends State<RubricScreen> {
                     child: ReorderableDragStartListener(
                       index: index,
                       child: const MouseRegion(
-                        cursor: SystemMouseCursors.grab,
+                        cursor: SystemMouseCursors.move,
                         child: Padding(
                           padding: EdgeInsets.all(6),
                           child: Icon(Icons.drag_handle, size: 18),
@@ -1043,7 +1146,7 @@ class _RubricScreenState extends State<RubricScreen> {
   /// Champ photo, centré : sa largeur est celle de la template (plus
   /// petite si la place manque), sa hauteur suit la forme (jamais
   /// déformée).
-  /// - photo choisie : la photo (déjà découpée dans la forme) ;
+  /// - photo choisie : la photo, découpée dans la forme ;
   /// - vide, en édition : la forme en gris avec une icône photo ;
   /// - édition : clic = choisir (ou changer) la photo ; clic droit =
   ///   Changer la photo / Retirer la photo.
@@ -1063,7 +1166,8 @@ class _RubricScreenState extends State<RubricScreen> {
           final double height = width / shape.aspectRatio;
 
           final Widget picture = path != null
-              ? Image.file(File(path), fit: BoxFit.contain, errorBuilder: imageNotFoundBuilder)
+              // (cover : la photo remplit toujours la forme, sans se déformer)
+              ? PhotoInShape(path: path, shape: shape, fit: BoxFit.cover)
               // Vide : la forme en gris + une icône photo au milieu (même
               // rendu que les zones photo des fiches)
               : EmptyPhotoShape(image: MemoryImage(shape.bytes));
@@ -1103,8 +1207,7 @@ class _RubricScreenState extends State<RubricScreen> {
 
   /// Choisir (ou changer) la photo d'un champ, comme les zones photo des
   /// fiches : explorateur → recadrage dans la forme → enregistrement
-  /// (recadrée, compressée à 1,5× sa taille à l'écran, découpée selon la
-  /// forme).
+  /// (recadrée, compressée à 1,5× sa taille à l'écran).
   Future<void> _pickPhoto(RubricField field, ShapeInfo shape, {String? rowId}) async {
     final String key = _key(field, rowId);
     if (_processingPhotos.contains(key)) return; // déjà en cours
@@ -1129,7 +1232,7 @@ class _RubricScreenState extends State<RubricScreen> {
     setState(() => _processingPhotos.add(key));
     try {
       final String path = await _service.setPhoto(
-          _rubric.id, field.id, file.path, crop, targetWidth, targetHeight, shape.bytes,
+          _rubric.id, field.id, file.path, crop, targetWidth, targetHeight,
           rowId: rowId);
       _rubric.values[key] = path;
     } catch (e) {
@@ -1220,11 +1323,7 @@ class _RubricScreenState extends State<RubricScreen> {
         _rubric.values[key] = value;
       }
     });
-    try {
-      await _service.setValue(_rubric.id, field.id, value, rowId: rowId);
-    } catch (e) {
-      if (mounted) _showError(e);
-    }
+    await _writeValue(field, value, rowId);
   }
 
   /// Champ date : « 12 Février, an 312 apr. J.-C. ».
@@ -1281,25 +1380,11 @@ class _RubricScreenState extends State<RubricScreen> {
   }
 
   /// Lecture, clic sur une date : ouvre son calendrier sur le mois du jour
-  /// numéro [day] (un jour hors mois est montré avec le mois qui le
-  /// précède). Au retour, tout est relu : le calendrier a pu changer.
+  /// numéro [day] (voir openCalendarOn). Au retour, tout est relu : le
+  /// calendrier a pu changer.
   Future<void> _openCalendar(CalendarWithMath calendar, int day) async {
-    final CalendarMath calendarMath = calendar.calendarMath;
-    final date = calendarMath.dateOf(day);
-    // La place du mois parmi les vrais mois : combien il y en a jusqu'à lui
-    final List<CalendarMonth> all = calendarMath.settings.months;
-    final int month =
-        all.take(all.indexOf(date.entry) + 1).where((entry) => entry.isMonth).length - 1;
     try {
-      // Le calendrier s'ouvre toujours sur le dernier mois consulté : on
-      // retient donc celui-ci avant de l'ouvrir
-      await CalendarService()
-          .saveLastViewed(calendar.calendar.id, date.year, math.max(0, month));
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => CalendarScreen(calendar: calendar.calendar)),
-      );
+      await openCalendarOn(context, calendar.calendar, calendar.calendarMath, day);
       if (mounted) await _load();
     } catch (e) {
       if (mounted) _showError(e);
@@ -1441,11 +1526,7 @@ class _RubricScreenState extends State<RubricScreen> {
   /// Nouveau x pour une jauge : enregistré tout de suite.
   Future<void> _setGauge(RubricField field, int value, {String? rowId}) async {
     setState(() => _rubric.values[_key(field, rowId)] = '$value');
-    try {
-      await _service.setValue(_rubric.id, field.id, '$value', rowId: rowId);
-    } catch (e) {
-      if (mounted) _showError(e);
-    }
+    await _writeValue(field, '$value', rowId);
   }
 
   /// Champ texte : un éditeur Quill. En édition, une case grise d'une
@@ -1600,12 +1681,8 @@ class _RubricScreenState extends State<RubricScreen> {
   //                    OUTILS                        //
   //////////////////////////////////////////////////////
 
-  /// Affiche une erreur en bas de l'écran (sans « Exception: »).
-  void _showError(Object error) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
-    );
-  }
+  /// Affiche une erreur en bas de l'écran.
+  void _showError(Object error) => showErrorMessage(context, error);
 }
 
 

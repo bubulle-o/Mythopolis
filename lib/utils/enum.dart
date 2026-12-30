@@ -183,6 +183,14 @@ const double kNoteBannerRatio = 8;
 const int kNoteBannerFileWidth = 2400;
 const int kNoteBannerFileHeight = 300;
 
+// Image d'origine d'une bannière, gardée pour « Recadrer » : plus grand
+// côté du fichier enregistré.
+const int kBannerOriginalMaxSide = 4096;
+
+// Images ajoutées par l'utilisateur (icônes, jauges, formes) : plus grand
+// côté du fichier enregistré, comme les plus grandes icônes de l'appli.
+const int kUserGraphismMaxSide = 1280;
+
 // Images insérées dans les notes : plus grand côté du fichier enregistré.
 const int kNoteImageMaxSide = 1600;
 

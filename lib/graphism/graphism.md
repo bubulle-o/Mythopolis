@@ -3,10 +3,7 @@
 Ce fichier décrit **toutes les images** de `lib/graphism/` : leur nom, leur
 rôle, leur format et les règles à respecter pour les remplacer ou en ajouter.
 
-- `graphism.md` = les règles **appliquées** dans l'appli (toujours à jour).
-- `new_graphism.md` = copie de travail : on y modifie les règles (noms,
-  dossiers…). Claude compare les deux fichiers, applique les différences
-  au code et aux images, puis recopie les nouvelles règles ici.
+Ce sont les règles **appliquées** dans l'appli (toujours à jour).
 
 ---
 
@@ -23,10 +20,11 @@ rôle, leur format et les règles à respecter pour les remplacer ou en ajouter.
   Seules les images elles-mêmes peuvent différer (chaque dossier a les
   siennes). Les deux dossiers contiennent **toutes** les images de thème.
 - **Images communes** aux deux thèmes : directement dans `lib/graphism/`
-  (ex. `gold.jpg`).
+  (ex. `gold.jpg`). Elles sont listées une par une dans `pubspec.yaml` :
+  une nouvelle image à cet endroit doit y être ajoutée.
 - **Dossiers déclarés** dans `pubspec.yaml` (un nouveau dossier ou
   sous-dossier doit y être ajouté : Flutter ne lit pas les sous-dossiers
-  tout seul) : `lib/graphism/`, `light_theme/`, `dark_theme/`,
+  tout seul) : `light_theme/`, `dark_theme/`,
   `photo_zone/`, `rating/`, `pins/`, `icon_objets/` et ses sous-dossiers
   `folder/`, `sheet/`, `map/`.
 - **Découverte automatique** (ajouter une image suffit, l'appli la trouve
@@ -79,15 +77,16 @@ Couleurs dans le code : `AppColors` (`lib/utils/theme_assets.dart`) et
 
 ## 4. Menus et fenêtres
 
-Toutes les fenêtres et menus (sauf le recadrage d'image), « Ajouter » compris :
+Toutes les fenêtres et menus (sauf le recadrage d'image, et « Ajouter » qui a
+son propre cadre, voir § Fenêtre « Ajouter ») :
 fond `back.jpg`, bord de 3 px en `gold.jpg`, coins arrondis, séparation
 par `limit.png`. Code : `lib/screens/widgets/menu_frame.dart`.
 
 | Fichier | Dossier | Rôle | Règle |
 |---|---|---|---|
 | `limit.png` | les deux | Trait doré de séparation (sous les titres, entre deux parties) | 658 × 55, PNG transparent. Étiré à la largeur du menu (32 px de marge de chaque côté), 14 px de haut. |
-| `add_menu.png` | les deux | **Plus utilisée** (ancienne fenêtre « Ajouter » des dossiers) | Remplacée par le cadre des menus, voir § Fenêtre « Ajouter ». |
-| `add_menu_home.png` | les deux | Fenêtre « Ajouter » de l'**accueil** (cadre doré déjà dessiné) | Sombre : 1012 × 1144. Contenu placé dans la zone x 13 % → 87 %, y 11 % → 89 % (hors carrés des coins). Voir § Fenêtre « Ajouter ». |
+| `add_menu.png` | les deux | **Plus utilisée** (ancienne fenêtre « Ajouter » des dossiers) | Remplacée par un cadre dessiné par le code, voir § Fenêtre « Ajouter ». |
+| `add_menu_home.png` | les deux | **Plus utilisée** (ancienne fenêtre « Ajouter » de l'accueil) | Remplacée par le même cadre dessiné par le code (dont elle est le modèle). |
 | `settings_menu.png` | les deux | Fenêtre des **paramètres** (cadre doré et trait vertical déjà dessinés) | 3840 × 2160, PNG transparent autour du cadre. Cadre : x 1044 → 2796, y 482 → 1678 ; trait vertical à x ≈ 1691. Titre « Paramètres » en haut ; à gauche du trait : Thèmes, Trier, Compte ; à droite : Gestion des designs. Titres en **doré**, reste en **blanc**. |
 
 ---
@@ -103,13 +102,14 @@ par `limit.png`. Code : `lib/screens/widgets/menu_frame.dart`.
 | `tout_onglet.png` | Icône « Tout » (dossiers) |
 | `onglet_note.png` | Icône « Notes » (coloriée en violet, comme les autres), à 75 % |
 | `onglet_sheet.png` | Icône « Rubriques & Fiches » |
-| `onglet_map.png` | Icône « Cartes & Scènes » |
-| `onglet_chronologie.png` | Icône « Chronologie » (accueil) : un sablier, à 80 %, puis 10 % plus étroit et 12 % plus haut |
+| `onglet_map.png` | Icône « Cartes & Scènes » : une rose des vents, à 130 % |
+| `onglet_chronologie.png` | Icône « Chronologie » (accueil) : un sablier, à 90 % |
 | `onglet_template.png` | Icône « Templates » (accueil) |
 
 Images dans `lib/graphism/onglet/`, communes aux deux thèmes.
 « Dossiers » : l'icône dossier par défaut (`folder_default.png`).
-« Dictionnaires » : icône Flutter `auto_stories`, **provisoire**.
+« Dictionnaires » : pas d'image, les lettres « Dd » dans la police des grands
+titres (`CATAltenglisch`), du même violet que les autres icônes, à 90 %.
 
 Onglets d'un dossier : Tout, Dossiers, Notes, Rubriques & Fiches, Cartes & Scènes. Accueil :
 Dossiers, Dictionnaires, Chronologie, Templates.
@@ -130,8 +130,8 @@ Tri par catégorie : dans « Rubriques & Fiches », titres « Rubriques » puis 
 Affichés à 44 px de haut ; 60 px (ruban étiré, icône non déformée) si le
 nom est sur 2 lignes (« Rubriques / & Fiches », « Cartes / & Scènes »). Code : `FramedDesign` dans
 `lib/screens/widgets/framed_page.dart`, icônes dans `tab_icon.dart`.
-(Les anciens `onglet_*.png` de `dark_theme/` et `light_theme/` ne servent
-plus.)
+(Les anciens `onglet_*.png` de `light_theme/` ne servent plus ; ceux de
+`dark_theme/` sont supprimés.)
 
 ### Groupe de boutons ronds (bas droit)
 
@@ -139,7 +139,7 @@ plus.)
 |---|---|---|
 | 1 (dessous) | `settings.png` | Bouton paramètres, vu à travers le trou rond de `big_button` |
 | 2 | `big_button.png` | Décor ; dessine aussi une flèche violette (visible seule à l'accueil) |
-| 3 | `add.png` | Bouton « + » (Ajouter) |
+| 3 | `add.png` | Bouton « + » (Ajouter) ; absent dans les favoris |
 | 3 | `search.png` | Bouton recherche |
 | 3 | `search_close.png` | Remplace `search.png` tant que la recherche est ouverte |
 | 3 | `return.png` | Bouton retour (dossiers seulement, pas sur l'accueil) |
@@ -226,7 +226,7 @@ superposent exactement), en **blanc / gris** (coloriées par l'appli).
 Code : `lib/utils/icon_catalog.dart`.
 
 Rangement : un sous-dossier par objet, `icon_objets/folder/`,
-`icon_objets/note/`, `icon_objets/sheet/`, `icon_objets/rubric/` ; les images des templates sont
+`icon_objets/note/`, `icon_objets/sheet/`, `icon_objets/rubric/`, `icon_objets/map/` ; les images des templates sont
 directement dans `icon_objets/`. Les pins sont dans `pins/` (section 11).
 (Le catalogue ne regarde que le **nom** du fichier, pas le sous-dossier.)
 
@@ -293,6 +293,10 @@ Autres règles :
   - couche 2 : texture **Marbre sombre** (`dark_theme/back.jpg`) ;
   - couches suivantes : **dégradé** de `#A330A4` (couche 3) à `#CBC5E5`
     (dernière couche), calculé selon le nombre de couches.
+  - **cartes** : le dessin commence toujours par le **Doré** (`gold.jpg`),
+    puis le même dégradé. Dessous : le pied en blanc, et le fond rond, s'il
+    y en a un, toujours en Marbre sombre. Icône complète (ni pied, ni fond
+    rond) : Doré, puis dégradé.
   - Pour l'instant identiques en thème sombre et clair (réglées dans
     `lib/utils/default_icon_colors.dart`).
 
@@ -340,11 +344,38 @@ montrés comme dans la rubrique avec des placeholders : nombre « X »
 « max/max » sur une barre remplie, photo = sa forme grise. Le type du champ est écrit dessous, en
 11 px gris. Tableau : libellés en haut, une ligne d'exemple dessous.
 
-### Cartes : pas d'image
+### Cartes : `map/map_*.png`
 
-Icône Flutter **`Icons.explore`** (une boussole), d'**une seule
-couleur** (ou texture) à choisir dans le menu du clic droit ; couleur par
-défaut = la 1re couleur par défaut du thème. Pas de designs.
+- `map_default.png` : le **pied** du globe terrestre, au fond, coloriable
+  (blanc par défaut). Le pied seul, sans globe, reste l'icône des cartes
+  créées avant les globes, mais on ne peut plus le choisir.
+- **Nouvelle carte** : `map_Europe_et_Afrique_2x.png`, premier de la liste
+  (`MapModel.defaultIconDesign` : à changer si l'image est renommée).
+- Globes actuels : `Europe_et_Afrique`, `Asie`, `amérique`, `océanie` (avec
+  le fond), et `web` (sans `x` : pas de fond, on voit à travers).
+- `map_<design>_<n>.png` **à partir de 2** : un globe posé sur le pied
+  (`map_default.png` est ajouté dessous tout seul, pas besoin de `d`).
+  Ex. `map_mars_2.png`.
+- `map_<design>_<n>.png` **à partir de 1** : icône complète, sans le pied.
+- `#` devant le numéro : couche non coloriable, comme ailleurs.
+- **`x` après le numéro : un fond qui peut être transparent.** L'icône a
+  alors 3 étages, chacun avec son rond de couleur : le **pied** (jamais
+  transparent), le **fond**, le **dessin**.
+  - `map_mars_2x.png` : pied + `map_fond.png` (le fond commun) + dessin ;
+  - `map_mars_1x.png` + `map_mars_2.png` : pied + ce fond-là + dessin.
+  - Dans le choix de couleur du fond, un **rond gris barré** le rend
+    transparent. Au départ, il est visible. Un fond est toujours
+    coloriable (un `#` sur `1x` est ignoré).
+  - Les globes créés dans l'appli ont toujours ce fond, sans `x` à écrire.
+- `map_fond.png` : le fond commun ci-dessus, et la forme et la place exacte
+  du globe : l'image choisie dans l'appli est découpée dans ce rond.
+- Ces images sont **carrées** et doivent rester superposables : même cadre
+  pour toutes. Le pied et le fond font **984 × 984** (depuis un dessin en
+  1280 × 1280, garder le carré qui commence à x 152, y 122) ; le dessin
+  occupe 90 % de la hauteur.
+- Les globes font **492 × 492** (la moitié, plus léger). Leur cercle est
+  agrandi pour remplir exactement le rond de `map_fond.png` (en 984 :
+  centre x 449,5, y 411,5, rayon 277,6), puis découpé dans ce rond.
 
 ### Rubriques : `rubric/rubric_*.png`
 
@@ -381,8 +412,7 @@ défaut = la 1re couleur par défaut du thème. Pas de designs.
 
 ### Templates
 
-- `template_back.png` : le chevalet (jamais colorié ; en **jaune
-  `#FDC005`** dans la fenêtre « Ajouter »).
+- `template_back.png` : le chevalet (blanc, jamais colorié).
 - `template_canva.png` : le canva, colorié (une seule couleur).
 
 ### Templates de rubrique
@@ -410,27 +440,37 @@ défaut = la 1re couleur par défaut du thème. Pas de designs.
     l'image change). Traits **épaissis** de 0,25 px par le code, sinon ils
     ne se voient pas dans la grille (11 px) : une forme simple, aux traits
     épais, y est plus lisible ;
-  - **pins** : l'icône seule, coloriable, **centrée** sur le point.
+  - **pins** : l'icône seule, coloriable, **centrée** sur le point. Avec
+    `pins/pin_<nom>_1x.png` (ex. `pin_potion_1x.png`, carré) : un **fond**
+    dessous, pour les pins seulement, qui peut être transparent (rond gris
+    barré). Sur un fond visible, l'icône fait 65 % du pin
+    (`_pinIconScale`). Évènements et scènes : jamais ce fond.
 - Taille dans un rond (plus long côté) : 1,35 × son rayon intérieur sur le
-  timbre, 1,48 × sur le sceau.
+  timbre, 1,48 × sur le sceau. `pentagramme` : 30 % de plus aux deux endroits (`_iconZooms`, même fichier que ci-dessous).
 - La place des deux ronds est mesurée dans le code (`_sealDisc` et
   `_stampDisc`, `lib/screens/widgets/object_icons.dart`) : à refaire si
   `rubric_sceau_default.png` ou `template_rubric.png` change.
-- Actuelles : `cristal`, `hache`, `potion`.
+- Actuelles : `coffre`, `cristal`, `hache`, `pentagramme`, `potion`.
 
 ### Dictionnaires
 
 - `dictionary_ink.png` : l'encrier, au fond (jamais colorié).
 - `dictionary_quill.png` : la plume, devant, coloriée (une seule couleur,
   choisie au clic droit sur le dictionnaire).
-- Les deux images sont rognées au plus près (359 × 644 px, pas carrées) et
+- Les deux images sont rognées au plus près (390 × 670 px, pas carrées) et
   font exactement la même taille pour se superposer ; une marge en haut et
   en bas fait occuper au dessin 90 % de la hauteur, comme le chevalet.
 
 ### Calendriers
 
-- Pas d'image : icône Flutter `calendar_month`, une seule couleur (ou
-  texture), choisie au clic droit sur le calendrier.
+- `calendar_up.png` : la bande du haut, au fond, coloriée (une seule couleur
+  ou texture, choisie au clic droit sur le calendrier ; **Doré** par défaut).
+- `calendar.png` : le calendrier et ses anneaux, devant (jamais colorié,
+  blanc).
+- Les deux images : **515 × 515**, même cadre pour se superposer ; le dessin
+  occupe 90 % de la largeur (depuis un dessin en 1280 × 1280 : le carré de
+  1030 px qui commence à x 125, y 77, réduit de moitié).
+- Petites icônes des menus et des boutons : icône Flutter `calendar_month`.
 - Vue mois : fond `scroll_background.jpg`, et le même cadre doré que la vue
   année, en grand. Bandeau (52 px) de la couleur exacte du mois : « (?)
   < Mois > » à gauche, l'année à droite, en noir ou blanc. Jours en marbre
@@ -515,7 +555,10 @@ défaut = la 1re couleur par défaut du thème. Pas de designs.
     312 »). Premier jour de l'année : « 1er Janvier 312 », ou l'année seule
     si une année fait moins de 120 px ;
   - sous la frise, bande sombre « À placer » : les scènes sans date ni
-    position.
+    position ;
+  - export en JPEG : le même dessin sur fond blanc, résumés en noir, sans
+    boutons ni « +3 ». Une couleur blanche ou presque devient `#616161`.
+    Frises d'un calendrier : légende au-dessus (rond de 16 px et nom).
 - Frises d'un calendrier, ensemble : la même flèche ; chaque scène a la
   couleur de sa frise (sur plusieurs frises : anneau partagé en parts
   égales). Au-dessus, bande sombre de légende : case, rond de couleur
@@ -543,9 +586,13 @@ défaut = la 1re couleur par défaut du thème. Pas de designs.
   « À placer », elle est entourée de doré.
 - Bannière : la même que celle des notes (8:1, toute la largeur). Résumé
   en italique (18 px), puis un trait doré, puis le texte.
-- Encadré à droite (300 px de large) : le cadre des menus (marbre noir
-  `back.jpg`, bord doré `gold.jpg`), noms des lignes en or. En édition,
-  un deuxième cadre pareil au-dessus, « Apparence » : trois ronds de 48 px
+- Encadré à droite (340 px de large), en lecture et en édition : cadre orné
+  dessiné par le code (`OrnateFrame` dans `menu_frame.dart`), en doré
+  (`gold.jpg`) : un méandre dans chaque coin (36 px), un trait épais
+  (3 px) entre les coins, un trait fin en escalier (1,5 px) à
+  l'intérieur ; angles et bouts des traits carrés. Marbre noir (`back.jpg`) seulement dans le trait fin. Noms
+  des lignes en or. En édition, un deuxième cadre au-dessus, celui des
+  menus, « Apparence » : trois ronds de 48 px
   (image, icône et couleur, pour les dossiers, les frises et les
   calendriers). Page de moins de 700 px : les cadres
   passent au-dessus du texte.
@@ -578,17 +625,19 @@ Code : `lib/utils/icon_textures.dart`, `lib/utils/text_textures.dart`.
 
 Dossier, note, fiche et carte : l'icône **par défaut**, exactement comme
 un nouvel objet dans la grille (design « Par défaut », couleurs par
-défaut). Template de fiche : chevalet jaune + canva blanc. Template de
+défaut). Template de fiche : chevalet et canva blancs. Template de
 rubrique : timbre blanc vide. Importer : icône Flutter
 blanche (provisoire).
 Disposition : accueil (la même dans tous les onglets) = 2 lignes de 3
 (Importer, Dossier, Dictionnaire / Calendrier, Template de fiche,
 Template de rubrique) ; dossiers = Importer, Dossier, Note, puis Fiche,
 Rubrique, Carte, Scène.
-Cadre : accueil = l'image `add_menu_home.png` (420 px de large au plus,
-proportions de l'image, contenu centré dans le cadre doré et rétréci si
-l'écran est petit) ; dossiers = le cadre des menus (`back.jpg` + bord
-`gold.jpg`, provisoire), à la taille du contenu. Dans les deux : titre
+Cadre (accueil et dossiers) : dessiné par le code (`AddFrame` dans
+`menu_frame.dart`), à la taille du contenu, le tout rétréci si l'écran est
+petit. En doré (`gold.jpg`) : un rectangle fin (2,5 px) rempli de marbre
+(`back.jpg`) ; autour, un trait épais (4,5 px) qui rentre à l'intérieur à
+chaque coin ; un petit carré vide (17 px) à l'extérieur de chaque coin.
+Transparent en dehors du rectangle fin. Contenu : titre
 « Ajouter » souligné, puis les cases (120 px de large chacune, icônes
 80 px, texte et icônes en **blanc**), chaque ligne centrée.
 
@@ -617,6 +666,8 @@ couleur foncée). 13 px dans les menus, 10 px sous le nom des objets
 - Code : `lib/services/rating_service.dart`.
 
 Jauges actuelles : `cercle`, `coeur`, `etoile`, `etoile_ronde`, `losange`.
+`etoile_ronde` sert aussi aux favoris, sans contour et en texture dorée : 65 %
+de la taille d'une icône à l'accueil, 20 px dans le menu du clic droit.
 
 ---
 
@@ -650,7 +701,10 @@ Formes actuelles : `circle`, `square`.
 - PNG transparent, **carré** (ex. 128 × 128).
 - **Même système de designs que les dossiers et les fiches** (section 8) :
   `pin_<design>_<marque><n>.png`, couches, `#` = non coloriable, `d` =
-  posé sur `pin_default.png`.
+  posé sur `pin_default.png`. En plus, `x` après un numéro : la couche 1
+  peut être transparente (comme les cartes, section 8).
+- `pin_<icône globale>_1x.png` n'est pas un design : c'est le fond de cette
+  icône globale (section 8).
 - Le point désigné sur la carte = le **milieu du bas** de l'image : la
   pointe tout en bas, au centre. Exception : les **icônes globales**
   (section 8), centrées sur le point.
@@ -662,13 +716,14 @@ Formes actuelles : `circle`, `square`.
   `lib/screens/widgets/pin_widgets.dart`).
 
 Designs actuels : `default` (`pin_default.png`), `flag`
-(`pin_flag_#1.png` non coloriable + `pin_flag_2.png` coloriable).
+(`pin_flag_#1.png` non coloriable + `pin_flag_2.png` coloriable),
+`pentagramme_avancé` (`pin_pentagramme_avancé_1.png`, coloriable).
 
 ---
 
 ## 12. Polices — `assets/fonts/`
 
-Audiowide, Balans, Balans Line, CAT Altenglisch, Cardo (regular, bold,
+Audiowide, Balans, CAT Altenglisch, Cardo (regular, bold,
 italic), Cinzel, EB Garamond (et italique), Lexend, MedievalSharp,
 Orbitron, Pirata One, UnifrakturMaguntia.
 Déclarées dans `pubspec.yaml`, proposées dans les barres d'outils.
@@ -705,7 +760,7 @@ restent dans la police par défaut. Licence de Balans : `assets/fonts/Balans-OFL
 ## 14. Images ajoutées depuis l'appli
 
 Paramètres → « Gestion des designs » : un bouton par sorte (Dossier,
-Note, Fiche, Carte, Pin, Jauge, Zone photo). Chacun ouvre une
+Note, Fiche, Rubrique, Carte, Pin, Jauge, Zone photo). Chacun ouvre une
 fenêtre : 1re case **« + »** (création), puis les images ajoutées par
 l'utilisateur ; un clic sur l'une propose de la **supprimer** (seulement
 depuis les paramètres). Les objets qui l'utilisaient reprennent
@@ -738,7 +793,10 @@ Création :
   l'image est recadrée en rond et remplit le disque à l'intérieur du rond
   gris de `rubric_sceau_default.png` (`rubric_sceau_<nom>_2.png`,
   coloriable par défaut). Le nom ne peut pas commencer par `sceau`.
-  (Les cartes n'ont plus de designs.)
+- **Carte** : soit une icône complète, soit un **globe sur le pied** :
+  l'image est découpée en rond dans la forme de `map/map_fond.png` et
+  posée sur `map_default.png` et `map_fond.png` (`map_<nom>_#2.png`, non
+  coloriable par défaut). Le rond peut être rendu transparent.
 - **Pin** : toujours une icône complète.
 - Pour chaque couche : case « coloriable » (sinon `#`), flèches pour la
   passer vers le fond / l'avant, grand aperçu (couches coloriables dans
@@ -755,5 +813,6 @@ Rangement : dossier de l'appli (Windows :
 `AppData\Roaming\…\user_graphism\`), mêmes noms que dans `lib/graphism/` :
 `folder/`, `map/`, `pin/` (couches), `rating/` (`<nom>_empty.png`,
 `_full.png`, `_line.png`), `photo_zone/` (`<nom>.png`). Les JPEG sont
-convertis en PNG. Code : `lib/services/user_graphism.dart`,
+convertis en PNG, et les images de plus de 1280 px de côté sont réduites à
+1280 px. Code : `lib/services/user_graphism.dart`,
 `lib/screens/widgets/graphism_manager.dart`.

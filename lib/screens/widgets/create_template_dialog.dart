@@ -9,6 +9,7 @@ import 'package:mythopolis/screens/modify_template_screen.dart';
 import 'package:mythopolis/services/sheet_template_service.dart';
 import 'package:mythopolis/utils/enum.dart';
 import 'package:mythopolis/utils/click_cooldown.dart';
+import 'package:mythopolis/utils/error_message.dart';
 import 'package:provider/provider.dart';
 import 'dart:ui' as ui;
 
@@ -355,7 +356,7 @@ class _CreateTemplateDialogState extends State<CreateTemplateDialog>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

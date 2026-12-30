@@ -14,11 +14,13 @@ import 'package:mythopolis/screens/note_read_screen.dart';
 import 'package:mythopolis/screens/sheet_screen.dart';
 import 'package:mythopolis/screens/widgets/create_template_dialog.dart';
 import 'package:mythopolis/providers/settings_provider.dart';
+import 'package:mythopolis/screens/widgets/favorite_star.dart';
 import 'package:mythopolis/screens/widgets/framed_page.dart';
 import 'package:mythopolis/screens/widgets/tab_icon.dart';
 import 'package:mythopolis/models/tag.dart';
 import 'package:mythopolis/screens/widgets/object_actions.dart';
 import 'package:mythopolis/screens/widgets/object_info_menu.dart';
+import 'package:mythopolis/screens/widgets/object_selection.dart';
 import 'package:mythopolis/services/tag_service.dart';
 import 'package:mythopolis/screens/widgets/object_icons.dart';
 import 'package:mythopolis/screens/widgets/settings_button.dart';
@@ -55,6 +57,13 @@ import 'package:mythopolis/services/timeline_service.dart';
 import 'package:mythopolis/models/scene.dart';
 import 'package:mythopolis/screens/scene_screen.dart';
 import 'package:mythopolis/services/scene_service.dart';
+import 'package:mythopolis/models/calendar_event.dart';
+import 'package:mythopolis/screens/widgets/event_icon.dart';
+import 'package:mythopolis/screens/widgets/search_results_grid.dart';
+import 'package:mythopolis/services/calendar_event_service.dart';
+import 'package:mythopolis/services/text_search_service.dart';
+import 'package:mythopolis/utils/error_message.dart';
+import 'package:mythopolis/utils/internal_links.dart';
 
 
 //////////////////////////////////////////////////////
@@ -73,6 +82,10 @@ class _HomeScreenState extends State<HomeScreen>
     with SingleTickerProviderStateMixin, RouteAware {
 
   late TabController _tabController;
+
+  /// Les dossiers sélectionnés par Ctrl + clic, dans l'onglet « Dossiers »
+  /// (voir ObjectSelection).
+  final ObjectSelection _selection = ObjectSelection();
 
   /// Numéros des onglets, de haut en bas (même ordre que dans build).
   static const int _foldersTab = 0;
@@ -120,9 +133,13 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   /// L'accueil redevient visible (retour d'un dossier, d'une note…) : une
-  /// frise a pu être créée avec une scène → l'onglet Chronologie est relu.
+  /// frise a pu être créée avec une scène → l'onglet Chronologie est relu. La
+  /// sélection est annulée : ses dossiers ont pu être supprimés.
   @override
-  void didPopNext() => _loadChronology();
+  void didPopNext() {
+    _selection.clear();
+    _loadChronology();
+  }
 
   /// (Re)lit la liste des dictionnaires.
   Future<void> _loadDictionaries() async {
@@ -161,81 +178,71 @@ class _HomeScreenState extends State<HomeScreen>
       sortMode,
     );
 
-    // Templates (de fiche, puis de rubrique), filtrées par la recherche si
-    // elle est ouverte
-    final List<SheetTemplate> templates = templateProvider
-        .getTemplates()
-        .where((t) => _isShown(t.id) && matchesSearch(t.name, _query))
-        .toList();
+    // Le contenu des autres onglets : templates (de fiche, puis de
+    // rubrique), dictionnaires, calendriers et frises
+    final List<SheetTemplate> templates =
+        templateProvider.getTemplates().where((t) => _isShown(t.id)).toList();
     final List<RubricTemplate> rubricTemplates = context
         .watch<RubricTemplateProvider>()
         .getTemplates()
-        .where((t) => _isShown(t.id) && matchesSearch(t.name, _query))
+        .where((t) => _isShown(t.id))
         .toList();
+    final List<Dictionary> dictionaries =
+        _dictionaries.where((d) => _isShown(d.id)).toList();
+    final List<Calendar> calendars = _calendars.where((c) => _isShown(c.id)).toList();
+    final List<Timeline> timelines = _timelines.where((t) => _isShown(t.id)).toList();
 
-    // Dictionnaires, filtrés par la recherche si elle est ouverte
-    final List<Dictionary> dictionaries = _dictionaries
-        .where((d) => _isShown(d.id) && matchesSearch(d.name, _query))
-        .toList();
-
-    // Calendriers et frises, filtrés de la même façon
-    final List<Calendar> calendars =
-        _calendars.where((c) => _isShown(c.id) && matchesSearch(c.name, _query)).toList();
-    final List<Timeline> timelines =
-        _timelines.where((t) => _isShown(t.id) && matchesSearch(t.name, _query)).toList();
-
-    // Recherche en cours : l'onglet Dossiers montre les résultats de
-    // TOUTE l'appli (dossiers, notes, cartes, scènes…), avec leur chemin
+    // Recherche en cours : TOUS les onglets montrent les mêmes résultats,
+    // ceux de toute l'appli (dossiers, notes, mots, templates…)
     final bool searching = _query.trim().isNotEmpty;
-    final List<Object> results = searching ? _searchResults(sortMode) : const [];
+    _excerpts = TextSearchService.find(_everything?.texts ?? const [], _query);
+    final List<Object> results =
+        searching ? _searchResults(sortMode, [...rubricTemplates, ...templates]) : const [];
 
     // Même design que les dossiers (voir FramedPage)
     return FramedPage(
       title: 'Mythopolis',
       tabs: const [
-        // Tous les dossiers (et la recherche globale)
         (icon: TabIcon.folder(), label: 'Dossiers'),
-        // Icône PROVISOIRE (livre ouvert de Flutter), en attendant son dessin
-        (icon: TabIcon.flutter(Icons.auto_stories), label: 'Dictionnaires'),
+        // « Dd », dans la police des grands titres, un peu réduit
+        (icon: TabIcon.text('Dd', scale: 0.9), label: 'Dictionnaires'),
         (
-          // (un peu plus étroit et plus haut que le dessin)
+          // (un peu plus petit que la place : le sablier est très plein)
           icon: TabIcon.image('onglet_chronologie.png',
-              scale: 0.8, stretchX: 0.9, stretchY: 1.12),
+              scale: 0.9),
           label: 'Chronologie',
         ),
         (icon: TabIcon.image('onglet_template.png'), label: 'Templates'),
       ],
       tabController: _tabController,
-      tabViews: [
-        // Onglet Dossiers (ou résultats de la recherche globale)
-        searching
-            ? ItemGrid(
-                itemCount: results.length,
-                // Plus hautes : le chemin et les étiquettes trouvées
-                // s'affichent dessous
-                cellHeight: FramedDesign.gridCellHeight + 32,
-                itemBuilder: (context, index) => _buildResultTile(results[index]),
-              )
-            : ItemGrid(
-                itemCount: rootFolders.length,
-                itemBuilder: (context, index) => _buildFolderTile(context, rootFolders[index]),
+      tabViews: searching
+          // Une vue par onglet, toutes pareilles
+          ? [for (int tab = 0; tab < _tabController.length; tab++) _buildResults(results)]
+          : [
+              // Onglet Dossiers : « Favoris » toujours en premier, quel que
+              // soit le tri (d'où le + 1 et le - 1)
+              ItemGrid(
+                itemCount: rootFolders.length + 1,
+                itemBuilder: (context, index) => index == 0
+                    ? _buildFavoritesTile()
+                    : _buildFolderTile(context, rootFolders[index - 1]),
               ),
-        // Onglet Dictionnaires : les dictionnaires (filtrés par la
-        // recherche si elle est ouverte)
-        ItemGrid(
-          itemCount: dictionaries.length,
-          itemBuilder: (context, index) => _buildDictionaryTile(dictionaries[index]),
-        ),
-        // Onglet Chronologie : deux sections, « Calendriers » puis « Frises »
-        _buildChronologyTab(calendars, timelines),
-        // Onglet Templates : deux sections, « Fiches » puis « Rubriques »
-        _buildTemplatesTab(templates, rubricTemplates),
-      ],
+              // Onglet Dictionnaires
+              ItemGrid(
+                itemCount: dictionaries.length,
+                itemBuilder: (context, index) => _buildDictionaryTile(dictionaries[index]),
+              ),
+              // Onglet Chronologie : « Calendriers » puis « Frises »
+              _buildChronologyTab(calendars, timelines),
+              // Onglet Templates : « Rubriques » puis « Fiches »
+              _buildTemplatesTab(templates, rubricTemplates),
+            ],
       onBack: null, // accueil : pas de retour
       // + : la même fenêtre « Ajouter » dans tous les onglets
       onAdd: (_) => _showCreateMenu(context),
       onSearchChanged: _onSearchChanged,
       searchHint: 'Rechercher partout',
+      selection: _selection,
     );
   }
 
@@ -259,10 +266,16 @@ class _HomeScreenState extends State<HomeScreen>
     List<Dictionary> dictionaries,
     List<DictionaryWord> words, // mots de tous les dictionnaires
     List<Calendar> calendars,
+    List<CalendarEvent> events, // évènements de tous les calendriers
     List<Timeline> timelines,
     // Étiquettes de chaque objet : ID → ses étiquettes (voir TagService)
     Map<String, List<Tag>> tags,
+    List<SearchableText> texts, // l'intérieur de tous les textes
   })? _everything;
+
+  /// Les objets dont un TEXTE contient la recherche : ID → l'extrait
+  /// (recalculé à chaque build, voir TextSearchService).
+  Map<String, SearchExcerpt> _excerpts = const {};
 
   /// Nouvelle frappe dans la barre de recherche. Au début d'une
   /// recherche, on (re)charge tout le contenu de l'appli.
@@ -283,8 +296,13 @@ class _HomeScreenState extends State<HomeScreen>
     final dictionaries = await DictionaryService().getAllDictionaries();
     final words = await DictionaryService().getAllWords();
     final calendars = await CalendarService().getAllCalendars();
+    final events = [
+      for (final Calendar calendar in calendars)
+        ...await CalendarEventService().getEvents(calendar.id),
+    ];
     final timelines = await TimelineService().getAllTimelines();
     final tags = await TagService().tagsByObject();
+    final texts = await TextSearchService().loadTexts();
     if (!mounted) return;
     setState(() => _everything = (
           folders: folders,
@@ -296,20 +314,45 @@ class _HomeScreenState extends State<HomeScreen>
           dictionaries: dictionaries,
           words: words,
           calendars: calendars,
+          events: events,
           timelines: timelines,
           tags: tags,
+          texts: texts,
         ));
   }
 
   /// Vrai si l'objet [id] nommé [name] correspond à la recherche : par
-  /// son nom, OU par une de ses étiquettes.
+  /// son nom, par une de ses étiquettes, OU par un de ses textes.
   bool _matches(String id, String name) =>
       matchesSearch(name, _query) ||
-      matchingTags(_everything?.tags[id], _query).isNotEmpty;
+      matchingTags(_everything?.tags[id], _query).isNotEmpty ||
+      _excerpts.containsKey(id);
 
-  /// Éléments de toute l'appli qui correspondent (nom ou étiquette), triés
-  /// selon le réglage du tri.
-  List<Object> _searchResults(SortMode sortMode) {
+  /// L'extrait à montrer sous [item] : seulement s'il n'est trouvé QUE par
+  /// un de ses textes (sinon, le nom ou l'étiquette suffit).
+  SearchExcerpt? _excerptOf(Object item) =>
+      matchesSearch(nameOf(item), _query) || _foundTagsOf(item).isNotEmpty
+          ? null
+          : _excerpts[idOf(item)];
+
+  /// Les résultats de la recherche : par nom, puis par étiquette, puis dans
+  /// les textes (voir SearchResultsGrid).
+  Widget _buildResults(List<Object> results) {
+    return SearchResultsGrid(
+      results: results,
+      query: _query,
+      tags: _everything?.tags ?? const {},
+      // Plus hautes : le chemin et les étiquettes trouvées s'affichent
+      // dessous
+      cellHeight: FramedDesign.gridCellHeight + 32,
+      tileBuilder: _buildResultTile,
+    );
+  }
+
+  /// Éléments de toute l'appli qui correspondent (nom, étiquette ou texte),
+  /// triés selon le réglage du tri. [templates] : toutes les templates (déjà
+  /// lues par leurs providers, donc pas dans _everything).
+  List<Object> _searchResults(SortMode sortMode, List<Object> templates) {
     final data = _everything;
     if (data == null) return const []; // pas encore chargé
     return sortItems<Object>([
@@ -319,12 +362,15 @@ class _HomeScreenState extends State<HomeScreen>
       ...data.rubrics.where((r) => _matches(r.id, r.name)),
       ...data.maps.where((m) => _matches(m.id, m.name)),
       ...data.scenes.where((s) => _matches(s.id, s.name)),
-      // Dictionnaires et mots : par leur nom seulement (pas d'étiquettes)
+      // Mots (et leur définition), évènements (et leurs textes)
+      ...data.words.where((w) => _matches(w.id, w.name)),
+      ...data.events.where((e) => _matches(e.id, e.name)),
+      // Dictionnaires, calendriers, frises et templates : par leur nom
+      // seulement (ni étiquettes, ni textes)
       ...data.dictionaries.where((d) => matchesSearch(d.name, _query)),
-      ...data.words.where((w) => matchesSearch(w.name, _query)),
-      // Calendriers et frises : pareil, par leur nom seulement
       ...data.calendars.where((c) => matchesSearch(c.name, _query)),
       ...data.timelines.where((t) => matchesSearch(t.name, _query)),
+      ...templates.where((t) => matchesSearch(nameOf(t), _query)),
     ].where(_isResultShown).toList(), sortMode);
   }
 
@@ -339,6 +385,7 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isResultShown(Object item) {
     if (_showTutorial) return true;
     if (item is DictionaryWord) return _isShown(item.parentDictionary);
+    if (item is CalendarEvent) return _isShown(item.parentCalendar);
     if (!_isShown(idOf(item))) return false;
     final String? parent = switch (item) {
       final Folder f => f.parentFolder,
@@ -347,7 +394,7 @@ class _HomeScreenState extends State<HomeScreen>
       final Rubric r => r.parentFolder,
       final MapModel m => m.parentFolder,
       final Scene s => s.parentFolder,
-      _ => null, // dictionnaire, calendrier, frise : pas de dossier
+      _ => null, // dictionnaire, calendrier, frise, template : pas de dossier
     };
     // On remonte de dossier en dossier jusqu'à la racine
     final Map<String, Folder> byId = {for (final f in _everything!.folders) f.id: f};
@@ -378,14 +425,20 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   /// Un résultat de la recherche globale : icône selon le type, nom,
-  /// chemin dessous, puis les étiquettes trouvées (en or).
+  /// chemin dessous, puis l'extrait ou les étiquettes trouvées.
   /// Double clic : l'ouvre (notes, fiches et cartes en lecture).
-  /// Clic gauche : menu étiquettes + « Cité par » ; clic droit : le même
-  /// menu que dans les dossiers. Après chaque changement, les résultats
-  /// sont rechargés.
+  /// Clic gauche : menu étiquettes + « Cité par » (dictionnaires,
+  /// calendriers et frises, qui n'en ont pas : le menu du clic droit) ; clic
+  /// droit : le même menu que dans les dossiers. Après chaque changement,
+  /// les résultats sont rechargés.
   Widget _buildResultTile(Object item) {
     // Mot du dictionnaire : tuile à part (pas un écran, une fenêtre)
     if (item is DictionaryWord) return _buildWordResultTile(item);
+    // Évènement : pareil, il s'ouvre dans son calendrier
+    if (item is CalendarEvent) return _buildEventResultTile(item);
+    // Templates : les mêmes tuiles que dans leur onglet
+    if (item is SheetTemplate) return _buildTemplateTile(context, item);
+    if (item is RubricTemplate) return _buildRubricTemplateTile(context, item);
 
     final (String name, String? parent, Widget screen) = switch (item) {
       final Folder f => (f.name, f.parentFolder, FolderScreen(folder: f)),
@@ -401,6 +454,7 @@ class _HomeScreenState extends State<HomeScreen>
       _ => ('', null, const SizedBox.shrink()),
     };
     final String path = _pathOf(parent);
+    final bool hasTags = item is! Dictionary && item is! Calendar && item is! Timeline;
 
     return GridItem(
       // Chaque objet (notes comprises) : son icône coloriée
@@ -408,12 +462,15 @@ class _HomeScreenState extends State<HomeScreen>
       name: name,
       subtitle: path.isEmpty ? null : path,
       tags: _foundTagsOf(item),
-      onInfo: (iconRect) => showObjectInfoMenu(
-        context,
-        item,
-        iconRect,
-        onChanged: _refreshAfterChange,
-      ),
+      excerpt: _excerptOf(item),
+      onInfo: !hasTags
+          ? null
+          : (iconRect) => showObjectInfoMenu(
+                context,
+                item,
+                iconRect,
+                onChanged: _refreshAfterChange,
+              ),
       onContextMenu: (iconRect) => showItemMenu(
         context,
         item,
@@ -432,9 +489,9 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   /// Un mot du dictionnaire trouvé par la recherche : icône de son
-  /// dictionnaire, le mot, et le nom du dictionnaire dessous. Double clic :
-  /// la petite fenêtre de sa définition. (Pas de menu : on le modifie dans
-  /// son dictionnaire.)
+  /// dictionnaire, le mot, et le nom du dictionnaire dessous. Un clic : la
+  /// petite fenêtre de sa définition. (Pas de menu : on le modifie dans son
+  /// dictionnaire.)
   Widget _buildWordResultTile(DictionaryWord word) {
     // Son dictionnaire (pour l'icône et le nom), s'il est bien chargé
     final Dictionary? dictionary = _everything?.dictionaries
@@ -444,9 +501,31 @@ class _HomeScreenState extends State<HomeScreen>
       image: dictionary == null
           ? const Icon(Icons.auto_stories, size: FramedDesign.gridIconSize)
           : objectIconOf(dictionary, size: FramedDesign.gridIconSize),
-      name: word.name,
+      name: word.displayName, // « elfe₂ » s'il a plusieurs définitions
       subtitle: dictionary?.name,
+      excerpt: _excerptOf(word),
       onOpen: () => showWordDefinition(context, word.id),
+    );
+  }
+
+  /// Un évènement trouvé par la recherche : son icône (sinon celle de son
+  /// calendrier), son nom, et le nom du calendrier dessous. Un clic : ouvre
+  /// le calendrier, sur le mois de l'évènement.
+  Widget _buildEventResultTile(CalendarEvent event) {
+    final Calendar? calendar = _everything?.calendars
+        .where((c) => c.id == event.parentCalendar)
+        .firstOrNull;
+    final String? icon = event.icon;
+    return GridItem(
+      image: icon != null
+          ? EventIcon(design: icon, color: event.color, size: FramedDesign.gridIconSize)
+          : calendar == null
+              ? const Icon(Icons.event, size: FramedDesign.gridIconSize)
+              : objectIconOf(calendar, size: FramedDesign.gridIconSize),
+      name: event.name,
+      subtitle: calendar?.name,
+      excerpt: _excerptOf(event),
+      onOpen: () => openObject(context, event.id).then((_) => _refreshAfterChange()),
     );
   }
 
@@ -468,14 +547,36 @@ class _HomeScreenState extends State<HomeScreen>
   // Clic droit sur une tuile : menu commun (voir showItemMenu, dans
   // object_actions.dart) à côté de l'icône.
 
+  /// Tuile du faux dossier « Favoris » (l'étoile ronde des jauges). Double
+  /// clic : l'ouvre, comme un dossier. Il ne se modifie pas : pas de menu, et
+  /// il ne se sélectionne pas.
+  Widget _buildFavoritesTile() {
+    return GridItem(
+      // Plus petite que les icônes des dossiers, au milieu de la case
+      image: const Center(child: FavoriteStar(size: FramedDesign.gridIconSize * 0.65)),
+      name: 'Favoris',
+      // Un simple clic ne fait rien (sans onInfo, il ouvrirait)
+      onInfo: (_) async => false,
+      onOpen: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => FolderScreen.favorites()),
+      ).then((_) {
+        // Au retour : un dossier de l'accueil a pu changer
+        if (mounted) context.read<FolderProvider>().loadFolders(null);
+      }),
+    );
+  }
+
   /// Tuile d'un dossier. Double clic : l'ouvre ; clic : menu étiquettes +
-  /// « Cité par » (voir showObjectInfoMenu).
+  /// « Cité par » (voir showObjectInfoMenu) ; Ctrl + clic : le sélectionne.
   Widget _buildFolderTile(BuildContext context, Folder folder) {
     return GridItem(
       image: objectIconOf(folder, size: FramedDesign.gridIconSize),
       name: folder.name,
       onInfo: (iconRect) => showObjectInfoMenu(context, folder, iconRect),
       onContextMenu: (iconRect) => showItemMenu(context, folder, iconRect),
+      selection: _selection,
+      item: folder,
       onOpen: () => Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => FolderScreen(folder: folder)),
@@ -487,7 +588,7 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   /// Tuile d'un dictionnaire (icône encrier + plume coloriée). Double
-  /// clic : l'ouvre ; clic droit : Renommer, couleur de la plume,
+  /// clic : l'ouvre ; clic ou clic droit : Renommer, couleur de la plume,
   /// Supprimer, Exporter. Au retour ou après une action : liste relue.
   Widget _buildDictionaryTile(Dictionary dictionary) {
     return GridItem(
@@ -544,8 +645,9 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  /// Tuile d'une template. Simple clic : ouvre l'éditeur (pas d'étiquettes
-  /// ni de « Cité par » pour les templates).
+  /// Tuile d'une template. Double clic : ouvre l'éditeur ; clic ou clic
+  /// droit : le menu des actions (pas d'étiquettes ni de « Cité par » pour
+  /// les templates).
   Widget _buildTemplateTile(BuildContext context, SheetTemplate template) {
     return GridItem(
       image: objectIconOf(template, size: FramedDesign.gridIconSize),
@@ -553,20 +655,35 @@ class _HomeScreenState extends State<HomeScreen>
       // Taille des pages, en petit sous le nom
       subtitle: '${template.canvasWidth} × ${template.canvasHeight} px',
       onContextMenu: (iconRect) => showItemMenu(context, template, iconRect),
-      onOpen: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => ModifyTemplateScreen(template: template)),
-      ).then((_) {
-        if (context.mounted) {
-          context.read<PageProvider>().loadPagesFromTemplate(template.id);
-        }
-      }),
+      onOpen: () {
+        if (_isLockedTemplate(context, template.id)) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (context) => ModifyTemplateScreen(template: template)),
+        ).then((_) {
+          if (context.mounted) {
+            context.read<PageProvider>().loadPagesFromTemplate(template.id);
+          }
+        });
+      },
     );
+  }
+
+  /// Une template du tutoriel ne s'ouvre pas (son écran ne sert qu'à
+  /// modifier) : affiche un message qui l'explique, et retourne true.
+  bool _isLockedTemplate(BuildContext context, String id) {
+    if (!isTutorialId(id)) return false;
+    showErrorMessage(
+      context,
+      Exception("La template du tutoriel ne se modifie pas. Pour l'essayer, "
+          'duplique-la avec un clic droit.'),
+    );
+    return true;
   }
 
 
   /// Tuile d'une template de RUBRIQUE (timbre et son icône, pas de
-  /// sous-titre). Simple clic : ouvre son éditeur.
+  /// sous-titre). Mêmes gestes que les templates de fiche.
   Widget _buildRubricTemplateTile(BuildContext context, RubricTemplate template) {
     return GridItem(
       image: objectIconOf(template, size: FramedDesign.gridIconSize),
@@ -579,6 +696,7 @@ class _HomeScreenState extends State<HomeScreen>
   /// Ouvre l'éditeur d'une template de rubrique ; au retour, relit la
   /// liste des templates.
   Future<void> _openRubricTemplate(BuildContext context, RubricTemplate template) async {
+    if (_isLockedTemplate(context, template.id)) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => ModifyRubricTemplateScreen(template: template)),
@@ -642,13 +760,11 @@ class _HomeScreenState extends State<HomeScreen>
   //////////////////////////////////////////////////////
 
   /// Bouton + (le même dans tous les onglets) : fenêtre (au milieu de
-  /// l'écran, fond add_menu_home.png) importer, nouveau dossier,
+  /// l'écran, même cadre que dans les dossiers) importer, nouveau dossier,
   /// dictionnaire, calendrier, template de fiche ou de rubrique.
   Future<void> _showCreateMenu(BuildContext context) async {
     final String? choice = await showAddDialog<String>(
       context,
-      // L'image du thème sert de fenêtre (cadre doré déjà dessiné)
-      background: 'add_menu_home.png',
       // 2 lignes de 3 : Importer, Dossier, Dictionnaire / Calendrier,
       // Template de fiche, Template de rubrique. (Une frise se crée en même
       // temps qu'une scène, dans un dossier : voir CreateSceneDialog.)
@@ -749,12 +865,14 @@ class _HomeScreenState extends State<HomeScreen>
 
     showDialog(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (dialogContext) {
         void submit() {
           if (controller.text.isEmpty) return;
           Navigator.pop(dialogContext); // ferme la popup du nom
           showDialog<bool>(
             context: navigator.context, // toujours valide
+            barrierDismissible: false,
             builder: (_) => CreateTemplateDialog(name: controller.text),
           ).then((created) {
             if (created == true) _showTab(_templatesTab);
@@ -791,6 +909,7 @@ class _HomeScreenState extends State<HomeScreen>
 
     showDialog(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (dialogContext) {
         Future<void> submit() async {
           if (controller.text.trim().isEmpty) return;
@@ -808,9 +927,7 @@ class _HomeScreenState extends State<HomeScreen>
             await _loadDictionaries();
           } catch (e) {
             if (!dialogContext.mounted) return;
-            ScaffoldMessenger.of(dialogContext).showSnackBar(
-              SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-            );
+            showErrorMessage(dialogContext, e);
           }
         }
 
@@ -863,6 +980,7 @@ class _HomeScreenState extends State<HomeScreen>
 
     showDialog(
       context: context,
+      barrierDismissible: false, // un clic à côté ne perd pas la saisie
       builder: (context) {
         Future<void> submit() async {
           if (controller.text.isEmpty) return;
@@ -877,9 +995,7 @@ class _HomeScreenState extends State<HomeScreen>
             _showTab(_foldersTab);
           } catch (e) {
             if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(e.toString())),
-            );
+            showErrorMessage(context, e);
           }
         }
 
@@ -914,6 +1030,7 @@ class _HomeScreenState extends State<HomeScreen>
   void dispose() {
     appRouteObserver.unsubscribe(this);
     _tabController.dispose();
+    _selection.dispose();
     super.dispose();
   }
 }

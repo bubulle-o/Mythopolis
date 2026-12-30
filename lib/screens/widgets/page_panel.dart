@@ -165,7 +165,7 @@ class PagePanel extends StatelessWidget {
                 ReorderableDragStartListener(
                   index: index,
                   child: const MouseRegion(
-                    cursor: SystemMouseCursors.grab,
+                    cursor: SystemMouseCursors.move,
                     child: Padding(
                       padding: EdgeInsets.all(4),
                       child: Icon(Icons.drag_handle),
